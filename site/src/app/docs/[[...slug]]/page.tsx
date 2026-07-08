@@ -86,11 +86,9 @@ const EYEBROW_BY_URL: Record<string, string> = {
   '/docs/watch': 'nub watch',
 };
 
-/* Build the social-card URL handled by `app/og/route.tsx`. The card shows the
-   eyebrow and title only — no description (it rarely fit). */
-function ogImageUrl({ title, eyebrow }: { title: string; eyebrow: string }): string {
-  const params = new URLSearchParams({ title, eyebrow });
-  return `/og?${params.toString()}`;
+/* Use the static OG image for all docs pages (dynamic OG not supported with static export). */
+function ogImageUrl(): string {
+  return '/og.svg';
 }
 
 /* Flatten a TOC entry's `title` (a ReactNode — plain text, or an element tree
@@ -141,9 +139,7 @@ export async function generateMetadata(props: {
     ? headingTextForSlug(data.toc, sectionSlug)
     : undefined;
 
-  const ogImage = sectionTitle
-    ? ogImageUrl({ title: sectionTitle, eyebrow: title })
-    : ogImageUrl({ title, eyebrow: EYEBROW_BY_URL[page.url] ?? 'Documentation' });
+  const ogImage = ogImageUrl();
 
   return {
     title,

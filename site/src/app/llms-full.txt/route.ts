@@ -1,10 +1,6 @@
 import { source } from '@/lib/source';
 import { getLLMText } from '@/lib/get-llm-text';
 
-// Static at build time — the content set only changes on rebuild.
-export const dynamic = 'force-static';
-export const revalidate = false;
-
 /**
  * `/llms-full.txt` — every docs page concatenated as a single Markdown
  * document, for pasting whole into an LLM context window.

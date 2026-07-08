@@ -1,9 +1,5 @@
 import { source, guidesSource } from '@/lib/source';
 
-// Static at build time — the content set only changes on rebuild.
-export const dynamic = 'force-static';
-export const revalidate = false;
-
 const SITE = 'https://nubjs.com';
 
 /**

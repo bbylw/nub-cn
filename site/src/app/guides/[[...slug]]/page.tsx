@@ -86,10 +86,9 @@ export function generateStaticParams() {
   return guidesSource.generateParams();
 }
 
-/* Build the per-page social-card URL handled by `app/og/route.tsx`. */
-function ogImageUrl({ title }: { title: string }): string {
-  const params = new URLSearchParams({ title, eyebrow: 'Guide' });
-  return `/og?${params.toString()}`;
+/* Use the static OG image for all guides pages (dynamic OG not supported with static export). */
+function ogImageUrl(): string {
+  return '/og.svg';
 }
 
 export async function generateMetadata(props: {
@@ -101,7 +100,7 @@ export async function generateMetadata(props: {
 
   const data = getGuidesPageData(page);
   const { title, description } = data;
-  const ogImage = ogImageUrl({ title });
+  const ogImage = ogImageUrl();
 
   return {
     title,

@@ -15,7 +15,6 @@
 // 60/hr unauthenticated GitHub API limit. The animation replays whenever a viewer's
 // browser actually (re)fetches + renders the SVG — a cache-miss render, not every visit.
 
-export const revalidate = 3600; // ISR: re-fetch the count at most hourly on the origin.
 
 const GITHUB_API = 'https://api.github.com/repos/nubjs/nub';
 const FALLBACK = 1700; // sensible floor if the API call fails — never error the image.
@@ -51,7 +50,6 @@ async function getStarCount(): Promise<number> {
   try {
     const res = await fetch(GITHUB_API, {
       headers: { Accept: 'application/vnd.github+json' },
-      next: { revalidate: 3600 },
     });
     if (!res.ok) return FALLBACK;
     const data = (await res.json()) as { stargazers_count?: number };

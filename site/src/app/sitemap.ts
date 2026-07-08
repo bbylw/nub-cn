@@ -3,10 +3,6 @@ import { source } from '@/lib/source';
 
 const SITE = 'https://nubjs.com';
 
-// Fully static — the URL set only changes on rebuild.
-export const dynamic = 'force-static';
-export const revalidate = false;
-
 /**
  * XML sitemap covering every indexable HTML route: the marketing home,
  * and every docs page. The AI-readable `.mdx` / `.txt`
