@@ -1,5 +1,7 @@
 import { source, guidesSource } from '@/lib/source';
 
+export const dynamic = 'force-static';
+
 const SITE = 'https://nubjs.com';
 
 /**

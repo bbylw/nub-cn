@@ -15,6 +15,7 @@
 // 60/hr unauthenticated GitHub API limit. The animation replays whenever a viewer's
 // browser actually (re)fetches + renders the SVG — a cache-miss render, not every visit.
 
+export const dynamic = 'force-static';
 
 const GITHUB_API = 'https://api.github.com/repos/nubjs/nub';
 const FALLBACK = 1700; // sensible floor if the API call fails — never error the image.

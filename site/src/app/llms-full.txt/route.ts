@@ -1,6 +1,8 @@
 import { source } from '@/lib/source';
 import { getLLMText } from '@/lib/get-llm-text';
 
+export const dynamic = 'force-static';
+
 /**
  * `/llms-full.txt` — every docs page concatenated as a single Markdown
  * document, for pasting whole into an LLM context window.

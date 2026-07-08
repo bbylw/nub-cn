@@ -2,6 +2,8 @@ import { source, guidesSource } from '@/lib/source';
 import { getLLMText } from '@/lib/get-llm-text';
 import { notFound } from 'next/navigation';
 
+export const dynamic = 'force-static';
+
 /**
  * Raw per-page Markdown, e.g. `/llms/docs/faq.mdx` -> the LLM-friendly Markdown
  * for the `/docs/faq` page. These are the targets the `/llms.txt` index links
