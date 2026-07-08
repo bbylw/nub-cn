@@ -1,0 +1,45 @@
+---
+title: 远程二进制运行器
+description: 从注册表获取包并运行其 bin 命令——明确的下载动作，按调用授权。
+---
+
+从注册表获取一个包并运行其 bin 命令：
+
+```bash
+nub dlx create-vite my-app
+nub x create-vite my-app                       # 短别名
+nub dlx -p cowsay -c 'cowsay hi | tr a-z A-Z'  # shell 管道
+```
+
+该命令是显式下载器（短别名 `nub x`，对应 `bunx`/`bun x`）：调用它本身就是授权。与 [`nubx`](/docs/runner) 的隐式回退不同——后者在首次获取时提示并在 CI 中失败关闭——`nub dlx` 无需提示即可下载并在 CI 中运行，因为请求它本身就是明确的动作。两者共享相同的持久缓存和注册表安全机制。
+
+## `-p`, `--package`
+
+当 bin 名称与包名不同时，显式指定包名：
+
+```bash
+nub dlx -p @angular/cli ng new my-app
+```
+
+## `-c`, `--shell-mode`
+
+运行一个 shell 单行命令，将获取的包的 bin 放到 `PATH` 上：
+
+```bash
+nub dlx -p cowsay -c 'cowsay hi | tr a-z A-Z'
+```
+
+## 生命周期脚本
+
+获取的包的 `preinstall`/`install`/`postinstall` 脚本保持跳过——下载一个工具不等于授权运行其依赖的构建脚本。使用 `--allow-build=<pkg>` 批准一个包，与 [`nub install`](/docs/install) 使用的白名单相同。
+
+## 冷却窗口
+
+获取操作通过 Nub 的正常安装解析器运行，因此 `minimumReleaseAge` 冷却窗口生效：解析的版本必须比窗口（默认 24 小时）更旧才能使用。参见[信任下限](/docs/install#default-trust-floor)了解完整策略。
+
+## 相关
+
+- [运行器](/docs/runner) — `nubx`，统一运行器，仅在本地未命中时获取，并提示。
+- [本地 bin 运行器](/docs/runner/exec) — `nub exec`，用于已安装的工具。
+- [脚本运行器](/docs/runner/run) — `nub run`，`package.json` 脚本运行器。
+- [包管理器](/docs/pm) — 真正安装依赖，而不只是运行它们。

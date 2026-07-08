@@ -1,0 +1,53 @@
+---
+title: 本地 bin 运行器
+description: 按名称运行项目内已安装的 CLI，直接从 node_modules——比 npx 快一个数量级，且从不访问注册表。
+---
+
+按名称运行项目中已安装的 CLI：
+
+```bash
+nub exec eslint . --fix
+nub exec tsc --noEmit
+nub exec vitest run --coverage
+```
+
+`nub exec` 命令在 `node_modules/.bin` 链上解析可执行文件——最近的 `node_modules/.bin`，然后向上遍历父目录到工作区根目录——并直接执行它。它从不访问注册表：当没有匹配项时，打印安装提示并以退出码 127 退出。对于可能需要获取的名称，使用 [`nubx`](/docs/runner)，它会回退到注册表。
+
+向上遍历在 Rust 中完成，所以 `npx` 和 `pnpm exec` 每次调用支付的完整 Node 引导开销几乎消失了。
+
+<Bench
+  label="调度本地已安装 CLI · 50 次运行"
+  accent="sky"
+  max={201}
+  rows={[
+    { cmd: 'nub exec', ms: 11.6, us: true, label: '与 bun x 持平' },
+    { cmd: 'bun x', ms: 10.6 },
+    { cmd: 'pnpm exec', ms: 175, ratio: 15 },
+    { cmd: 'npm exec', ms: 201, ratio: 17 },
+  ]}
+  source="https://github.com/nubjs/nub/tree/main/tests/bench/bin-runner"
+/>
+
+Yarn Plug'n'Play 项目也可以工作：`nub exec` 能找到 PnP 注册的 bin，而只遍历 `node_modules/.bin` 的工具会遗漏。参见[模块解析](/docs/runtime/resolution#yarn-plugnplay)。
+
+## 传递参数
+
+bin 名称之后的所有内容都原封不动转发给它——不需要记住 `--` 分隔符。
+
+```bash
+nub exec eslint . --fix --max-warnings 0
+```
+
+## `--node`
+
+传递 `--node` 以禁用运行时增强运行 bin——参见[运行时概览](/docs/runtime#--node)了解完整约定。
+
+```bash
+nub exec --node tsc --noEmit
+```
+
+## 相关
+
+- [运行器](/docs/runner) — `nubx`，跨每个层级解析名称的统一运行器。
+- [脚本运行器](/docs/runner/run) — `nub run`，`package.json` 脚本运行器。
+- [远程 bin 运行器](/docs/runner/dlx) — `nub dlx`，用于未安装的工具。

@@ -1,0 +1,459 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+
+@source '../../node_modules/fumadocs-ui/dist/**/*.js';
+@source '../**/*.{ts,tsx}';
+
+/* ----------------------------------------------------------------------------
+   Nub — dark, humanist, editorial. Serifs as the voice, mono for the machine,
+   restrained ink ground with deliberate pops of color.
+---------------------------------------------------------------------------- */
+
+@theme {
+  /* Site face: Encode Sans across body AND headings, replacing the Newsreader
+     serif (2026-06-27). Newsreader's small x-height made lowercase read too
+     small at a given point size; Encode Sans's larger x-height reads sturdier
+     and sits at the same optical size as the mono. This @theme block is the SOLE
+     switch point — everything resolves through these three vars. TO REVERT to
+     Newsreader, set all three back to
+     `var(--font-newsreader), ui-serif, Georgia, serif` (it stays registered in
+     layout.tsx for exactly that). */
+  --font-display: var(--font-encode), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-encode), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-encode), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
+
+  /* color pops — used sparingly against the ink ground. These are the DARK-mode
+     values (bright, tuned to read against the near-black ground). Light mode
+     overrides them in :root below with darkened/saturated variants that clear
+     WCAG AA against the cream page + card backgrounds — the bright values fail
+     AA badly as text on light (green 1.6:1, purple ~1.7:1, etc.). */
+  --color-ember: #ff5d3b; /* primary: warm coral-ember */
+  --color-acid: #4fe173; /* secondary: bright green (was acid lime #d6f24a) */
+  --color-sky: #7bb0ff; /* tertiary: cool sky */
+  --color-orchid: #c9a3ff; /* quaternary: soft orchid — version manager */
+  --color-pink: #ff6fb5; /* quinary: rose-pink — package manager manager */
+}
+
+/* Dark-forward palette. Default to dark; light kept legible but secondary. */
+:root {
+  --color-fd-background: #faf7f0;
+  --color-fd-foreground: #1a1714;
+  --color-fd-muted: #efe9dd;
+  --color-fd-muted-foreground: #6b6358;
+  --color-fd-popover: #fffdf8;
+  --color-fd-popover-foreground: #1a1714;
+  --color-fd-card: #fffdf8;
+  --color-fd-card-foreground: #1a1714;
+  --color-fd-border: #e4dccb;
+  --color-fd-primary: #d6431f;
+  --color-fd-primary-foreground: #fffdf8;
+  --color-fd-secondary: #efe9dd;
+  --color-fd-secondary-foreground: #1a1714;
+  --color-fd-accent: #efe9dd;
+  --color-fd-accent-foreground: #1a1714;
+  --color-fd-ring: #d6431f;
+
+  /* Light-mode accent pops. The bright dark-mode values (above, in @theme) are
+     washed out as text on the cream ground — every accent failed WCAG AA
+     (green 1.6:1, blue 2.1:1, pink 2.4:1, ember 2.9:1, purple ~1.7:1). Darken +
+     saturate each so it clears AA (≥4.5:1) on both the page (#faf7f0) and card
+     (#fffdf8) backgrounds while staying recognizably on-brand. .dark restores
+     the bright values. */
+  --color-ember: #b33210; /* 5.81:1 on page, 4.84:1 on the active-tab tint */
+  --color-acid: #0f7a29; /* green — 5.12:1 */
+  --color-sky: #1f5fb0; /* blue — 5.91:1 */
+  --color-orchid: #6d28d9; /* purple — 6.64:1 */
+  --color-pink: #bd3576; /* 4.99:1 */
+
+  /* Table status-glyph tokens — AA-tuned per theme so the ✓/✗/~ icons clear
+     WCAG 2.x contrast in both light and dark mode. Raw Tailwind amber/red/emerald
+     palette colors failed AA on the cream ground (amber-500 2.01:1, amber-600
+     2.64–2.98:1, red-500/emerald-600 3.52:1 — all below the 3:1 graphical floor
+     or below the 4.5:1 text threshold). Dark values keep the current bright look.
+       light: amber-800 #92400e ≈6.6:1 · red-700 #b91c1c ≈6.0:1 · emerald-700 #047857 ≈5.1:1
+       dark:  amber-400 #fbbf24 ≈9.4:1 · red-400 #f87171 ≈5.3:1 · emerald-400 #34d399 ≈8.0:1 */
+  --status-warn: #92400e;  /* amber-800 — partial support — 6.63:1 on page, 6.29:1 on header */
+  --status-bad:  #b91c1c;  /* red-700   — not supported  — 6.05:1 on page, 5.74:1 on header */
+  --status-ok:   #047857;  /* emerald-700 — supported    — 5.13:1 on page, 4.86:1 on header */
+}
+
+.dark {
+  --color-fd-background: #100f0d;
+  --color-fd-foreground: #ece6d8;
+  --color-fd-muted: #1b1916;
+  /* Nudged from #9a9282 → #aba297 to clear WCAG AA (≈5.9:1) for the small
+     muted-foreground labels used across the marketing page. */
+  --color-fd-muted-foreground: #aba297;
+  --color-fd-popover: #161410;
+  --color-fd-popover-foreground: #ece6d8;
+  --color-fd-card: #16140f;
+  --color-fd-card-foreground: #ece6d8;
+  --color-fd-border: #2a2620;
+  --color-fd-primary: #ff5d3b;
+  --color-fd-primary-foreground: #160c08;
+  --color-fd-secondary: #1d1a15;
+  --color-fd-secondary-foreground: #ece6d8;
+  --color-fd-accent: #221e18;
+  --color-fd-accent-foreground: #f3eee2;
+  --color-fd-ring: #ff5d3b;
+
+  /* Restore the bright accent pops for dark mode (light :root darkens them for
+     AA on the cream ground; against the near-black ground these bright values
+     are correct and high-contrast). */
+  --color-ember: #ff5d3b;
+  --color-acid: #4fe173;
+  --color-sky: #7bb0ff;
+  --color-orchid: #c9a3ff;
+  --color-pink: #ff6fb5;
+
+  /* Status-glyph bright values for dark mode (against near-black ground). */
+  --status-warn: #fbbf24;  /* amber-400  — 9.4:1  on #100f0d */
+  --status-bad:  #f87171;  /* red-400    — 5.3:1  on #100f0d */
+  --status-ok:   #34d399;  /* emerald-400 — 8.0:1 on #100f0d */
+}
+
+:root {
+  --nub-code-background: #0b0a08;
+  --nub-code-foreground: #ece6d8;
+  --nub-code-muted: #9f988c;
+  --nub-code-border: #2a2620;
+  --nub-code-hairline: color-mix(in srgb, var(--nub-code-foreground) 16%, transparent);
+  /* The bench bars render on the always-dark code panel. The filled (muted) bar
+     must read clearly BRIGHTER than the empty track behind it; an earlier tuning
+     had the fill (30%) darker than the track (62%), so the filled portion was
+     nearly indistinguishable from the empty one. Pull the track down and the
+     fill up so each bar's length is obvious. */
+  --nub-code-track: color-mix(in srgb, var(--nub-code-foreground) 14%, transparent);
+  --nub-code-bar-muted: color-mix(in srgb, var(--nub-code-foreground) 68%, transparent);
+}
+
+.nub-code-panel {
+  background: var(--nub-code-background);
+  border-color: var(--nub-code-border);
+  color: var(--nub-code-foreground);
+  box-shadow: 0 30px 80px -40px rgb(0 0 0 / 0.9);
+}
+
+/* The code panels + shiki code blocks render on a near-black ground in BOTH
+   light and dark mode. The light-mode :root darkens the accent pops for AA on
+   the cream page — but on these always-dark surfaces those darkened accents
+   lose contrast (green/blue/pink drop to ~3.1–3.7:1). Restore the bright
+   dark-mode accent values inside these panels so accent text + bench bars clear
+   AA against the dark ground regardless of the page theme. */
+.nub-code-panel,
+.prose figure.shiki {
+  --color-ember: #ff5d3b;
+  --color-acid: #4fe173;
+  --color-sky: #7bb0ff;
+  --color-orchid: #c9a3ff;
+  --color-pink: #ff6fb5;
+}
+
+.nub-code-separator,
+.nub-code-row-border {
+  border-color: var(--nub-code-hairline);
+}
+
+.nub-code-fg {
+  color: var(--nub-code-foreground);
+}
+
+.nub-code-muted {
+  color: var(--nub-code-muted);
+}
+
+.nub-code-track {
+  background: var(--nub-code-track);
+}
+
+.nub-code-bar-muted {
+  background: var(--nub-code-bar-muted);
+}
+
+.nub-code-link:hover {
+  color: var(--nub-code-foreground);
+}
+
+.nub-code-panel .text-fd-foreground {
+  color: var(--nub-code-foreground);
+}
+
+.nub-code-panel .text-fd-muted-foreground {
+  color: var(--nub-code-muted);
+}
+
+.prose figure.shiki {
+  background: var(--nub-code-background);
+  border-color: var(--nub-code-border);
+  color: var(--nub-code-foreground);
+  box-shadow: 0 18px 45px -34px rgb(0 0 0 / 0.85), 0 1px 2px rgb(0 0 0 / 0.24);
+}
+
+.prose figure.shiki :is(pre, code, .line) {
+  color: var(--nub-code-foreground);
+}
+
+/* Docs fenced code: nudge 13px → 12.5px so an 80-column line (the enforced lint
+   budget, scripts/lint-code-line-length.mjs) fits the 720px column even on
+   ~1280px laptops, where the layout narrows the article before the 720 cap
+   binds. Scoped to #nd-page (docs/guides); the homepage panels keep size. */
+#nd-page figure.shiki pre {
+  font-size: 0.75rem;
+}
+
+/* Docs prose leading: Encode Sans's tall x-height makes the default 1.75 (28px at
+   16px) read dense — lines crowd together. Open body paragraphs + list items to
+   1.9. Scoped to #nd-page so the homepage prose keep their own rhythm. */
+#nd-page .prose p,
+#nd-page .prose li {
+  line-height: 1.9;
+}
+
+.prose figure.shiki button {
+  color: var(--nub-code-muted);
+}
+
+.prose figure.shiki button:hover {
+  color: var(--nub-code-foreground);
+}
+
+/* ```diff fences. The `nub:diff` transformer strips the leading +/- marker and
+   tags each changed line `data-diff="add|remove"`; here we paint a subtle,
+   GitHub-style line highlight — a light green/red wash plus a solid left accent
+   bar — and neutralize shiki's bright green/red diff text to the normal code
+   foreground so the BACKGROUND (not a marker column or loud text) carries the
+   add/remove signal. The line is a flex child that stretches to the code's full
+   width, so the wash is full-bleed across the scroll extent. */
+.prose figure.shiki .line[data-diff] {
+  color: var(--nub-code-foreground);
+}
+.prose figure.shiki .line[data-diff] span {
+  color: var(--nub-code-foreground);
+}
+.prose figure.shiki .line[data-diff='add'] {
+  background: rgba(63, 185, 110, 0.14);
+  box-shadow: inset 2px 0 0 rgba(63, 185, 110, 0.65);
+}
+.prose figure.shiki .line[data-diff='remove'] {
+  background: rgba(240, 98, 98, 0.13);
+  box-shadow: inset 2px 0 0 rgba(240, 98, 98, 0.6);
+}
+
+html {
+  font-feature-settings: 'kern', 'liga', 'calt';
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  font-family: var(--font-serif);
+  text-wrap: pretty;
+}
+
+/* Headings carry the display serif with tight, editorial spacing. */
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.015em;
+}
+
+/* Docs Callouts: drop fumadocs' colored left bar (the default blue/type rule). */
+[class*="callout-color"] {
+  display: none;
+}
+/* Hiding the colored bar removes the flex child that fumadocs leaned on for the
+   left inset (the container ships `p-3 ps-1` — 12px everywhere but 4px inline-start,
+   expecting the bar to fill the rest), so content ends up hugging the left edge.
+   Restore symmetric padding + a comfortable icon/content gap so the callout reads
+   as a clean, border-less card. No colored bar is reintroduced. */
+.prose :where(div[style*="--callout-color"]) {
+  padding: 1rem 1.25rem;
+  gap: 0.75rem;
+}
+/* Fumadocs sizes the callout title + body at text-sm (14px), which reads noticeably
+   smaller than the docs body text (16px) and looks shrunken. Set the callout body to
+   0.9375rem (15px) — one tick below the 1rem (16px) body prose, barely perceptible
+   but keeps callouts from reading AT body scale (which looked too large). Weight is
+   left untouched (the title keeps its font-medium). */
+.prose :where(div[style*="--callout-color"]) p {
+  font-size: 0.9375rem;
+  line-height: 1.75rem;
+}
+/* Small UI labels / eyebrows: mono, tracked, uppercase. */
+.eyebrow {
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+/* Shiki comment tokens fail WCAG AA against the dark code window: the homepage
+   `vesper` theme emits `#8B8B8B94` (2.65:1 over #0b0a08) and the docs default
+   theme emits `#6A737D` (3.82:1 over #16140f). Both arrive as inline `color`
+   styles on token spans, so lift them to a warm muted that clears AA (≈5.4:1)
+   without losing the dimmed "this is a comment" read. */
+pre span[style*='#8B8B8B94'],
+pre span[style*='#6A737D'],
+pre span[style*='#6a737d'] {
+  color: var(--nub-code-muted) !important;
+}
+
+/* Shell fences (console/bash/sh/shell/…) get a terminal look via the
+   `nub:console` shiki transformer (`src/lib/shiki-console.ts`), but ONLY when
+   the block contains at least one `$ ` prompt line — a plain command list or an
+   all-output block is left unstyled. When active: command lines carry
+   `data-cmd`, output lines carry `data-output`, and the `$ ` prompt is split
+   into a `.console-prompt` span. The transformer is presentation-free; all the
+   colors live here.
+
+   Shiki writes inline `color:` styles on every token span and fumadocs' theme
+   rule (`.dark .shiki code span { color: var(--shiki-dark) }`, specificity
+   0,2,2) outranks these selectors, so every color override needs `!important`
+   to win — the prompt included. */
+
+/* The `$ ` prompt — ember accent, unselectable so a copy skips it (mirrors the
+   hand-built Terminal/ShimDemo components). */
+pre .line .console-prompt {
+  color: var(--color-ember) !important;
+  user-select: none;
+}
+
+/* Command text reads bright (full foreground). */
+pre .line[data-cmd] span:not(.console-prompt) {
+  color: var(--nub-code-foreground) !important;
+}
+
+/* Output lines are dimmed — the command/output differentiation. */
+pre .line[data-output] span {
+  color: var(--nub-code-muted) !important;
+}
+
+/* Geist Mono against the Encode Sans body. X-height parity with Encode Sans lands
+   near 1.0em, but even at parity the mono reads a touch large in a sentence, so we
+   set it a tick UNDER (0.95em ≈ x-height ratio 0.93) so the token sits *in* the
+   line rather than on top of it. Border removed — the soft background tint alone
+   marks a token as code without boxing it in. em-relative so it tracks the
+   surrounding size in headings, tables, and body. Code blocks (`pre code`) are
+   excluded and keep their own sizing. */
+:not(pre) > code {
+  font-size: 0.95em;
+  letter-spacing: -0.005em;
+  font-variant-ligatures: none;
+  border: none;
+}
+
+/* The bg-only chip needs a visible step above the page to register. fumadocs'
+   --color-fd-muted (#1b1916) sits barely above the #100f0d dark ground, so lift
+   the inline-code tint a notch in dark mode. Light mode's tint already reads. */
+.dark :not(pre) > code {
+  background-color: #2a2620;
+}
+
+/* Constrain the home navbar's row to the content column so the search/theme/
+   GitHub controls sit at the content's right edge instead of floating against
+   the viewport edge. The header itself stays full-bleed (border + backdrop). */
+#nd-nav > nav {
+  max-width: 72rem;
+  margin-inline: auto;
+  padding-inline: 1.5rem;
+}
+
+/* A little breathing room between the sidebar search box and the first link. */
+#nd-sidebar [data-radix-scroll-area-viewport] > div {
+  padding-top: 0.625rem;
+}
+
+/* Widen the docs sidebar so chip+chevron nav rows ("Package manager / nub install ›")
+   don't wrap to two lines. Fumadocs default is 268px; 310px gives enough room for the
+   longest title + command chip + folder chevron to sit on a single line. */
+@media (width >= 48rem) {
+  #nd-docs-layout {
+    --fd-sidebar-width: 310px;
+  }
+}
+
+/* Nav labels are Encode Sans at 14px, where its normal width reads a touch thin.
+   The variable face exposes the `wdth` axis (see the Encode Sans load in
+   layout.tsx), so a subtle font-stretch widens the letterforms via the real
+   designed axis — sturdier, no distortion, no weight bump. Sidebar-only; the rest
+   of the site keeps normal width. (Command chips are Geist Mono — no width axis —
+   so they're unaffected.) */
+#nd-sidebar a {
+  font-stretch: 110%;
+}
+
+/* Prev/next pager — the fumadocs FooterItem link is text-sm (14px) and the page-name
+   title <p> inherits it, which reads too small. Target the title paragraph inside
+   .font-medium (the wrapper div that holds the chevron icon + page name) to bring it
+   up to 0.9375rem (15px) — one step below body prose, comfortable and consistent. */
+#nd-page .\@container > a .font-medium p {
+  font-size: 0.9375rem;
+}
+
+/* Clickable elements always get the pointer cursor. */
+button:not(:disabled),
+[role='button'],
+[role='tab'],
+[role='menuitem'],
+summary,
+label[for],
+a[href] {
+  cursor: pointer;
+}
+
+::selection {
+  background: var(--color-ember);
+  color: #160c08;
+}
+
+/* Respect users who ask for less motion: collapse non-essential transitions
+   and animations to a single near-instant tick rather than removing them
+   outright (avoids breaking JS that waits on transitionend). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Toolkit carousel: the active tab's auto-advance progress bar fills L→R. */
+@keyframes toolkit-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* Keep the nav's primary controls — search, theme switch, GitHub star pill —
+   visible down to the md breakpoint. Fumadocs' header hides that cluster below
+   lg (`max-lg:hidden`) and swaps in a compact mobile cluster (`lg:hidden`); we
+   shift both breakpoints from lg (1024px) to md (768px) for the md–lg band.
+   Keyed on the generated utility classes of the two direct <div> children of the
+   header <nav>, so it tracks fumadocs' header markup. */
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  nav > div.max-lg\:hidden {
+    display: flex !important;
+  }
+  nav > div.lg\:hidden {
+    display: none !important;
+  }
+}
+
+/* Cap the docs/guides prose measure. The body serif (Newsreader) is unusually
+   compact (~0.43em average advance), so fumadocs' default 900px article column
+   runs ~116 characters per line; 720px brings it to a comfortable ~95. Keyed on
+   `#nd-page` (the fumadocs article id) so it overrides the built-in
+   `max-w-[900px]` without touching fumadocs' markup. */
+#nd-page {
+  max-width: 720px;
+}
+
+
