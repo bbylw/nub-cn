@@ -6,6 +6,10 @@ const withMDX = createMDX();
 const config = {
   reactStrictMode: true,
   outputFileTracingRoot: process.cwd(),
+  output: 'export',
+  images: {
+    unoptimized: true,
+  },
 };
 
 export default withMDX(config);
