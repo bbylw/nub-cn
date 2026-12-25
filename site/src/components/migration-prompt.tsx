@@ -1,5 +1,3 @@
-'use client';
-
 import { useState } from 'react';
 
 /* Minimal fallback used only if the start.md read fails at build time, so the

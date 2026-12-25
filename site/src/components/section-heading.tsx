@@ -1,8 +1,5 @@
-'use client';
-
 import type { ComponentPropsWithoutRef, ReactNode } from 'react';
-import { useCopyButton } from 'fumadocs-ui/utils/use-copy-button';
-import { buttonVariants } from 'fumadocs-ui/components/ui/button';
+import { useCopyButton } from '@/lib/use-copy-button';
 
 /* Drop-in replacement for fumadocs-ui's MDX `Heading`. Identical markup and
    affordance — a `data-card` anchor around the heading text plus a hover-reveal
@@ -98,10 +95,7 @@ export function SectionHeading({ as, children, className, ...props }: HeadingPro
         type="button"
         aria-label="复制段落链接"
         onClick={onCopy}
-        className={cn(
-          buttonVariants({ variant: 'ghost', size: 'icon-xs' }),
-          'not-prose shrink-0 text-fd-muted-foreground opacity-0 transition-opacity group-hover/heading:opacity-100',
-        )}
+        className="not-prose inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fd-muted-foreground opacity-0 transition-opacity hover:bg-fd-accent hover:text-fd-accent-foreground group-hover/heading:opacity-100"
       >
         {checked ? <CheckGlyph /> : <LinkGlyph />}
       </button>

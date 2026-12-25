@@ -1,0 +1,494 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/encode-sans/wdth.css';
+@import '@fontsource-variable/geist-mono';
+@import '@fontsource-variable/caveat';
+
+@plugin '@fumadocs/tailwind/typography';
+
+@source '../**/*.{ts,tsx}';
+@source '../../content/**/*.mdx';
+
+/* ----------------------------------------------------------------------------
+   Nub — dark, humanist, editorial. Serifs as the voice, mono for the machine,
+   restrained ink ground with deliberate pops of color.
+---------------------------------------------------------------------------- */
+
+@theme {
+  /* Site face: Encode Sans across body AND headings. This @theme block is the
+     SOLE switch point — everything resolves through these three vars. */
+  --font-display: var(--font-encode), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-encode), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-encode), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
+
+  /* color pops — used sparingly against the ink ground. These are the DARK-mode
+     values (bright, tuned to read against the near-black ground). Light mode
+     overrides them in :root below with darkened/saturated variants that clear
+     WCAG AA against the cream page + card backgrounds. */
+  --color-ember: #ff5d3b; /* primary: warm coral-ember */
+  --color-acid: #4fe173; /* secondary: bright green */
+  --color-sky: #7bb0ff; /* tertiary: cool sky */
+  --color-orchid: #c9a3ff; /* quaternary: soft orchid — version manager */
+  --color-pink: #ff6fb5; /* quinary: rose-pink — package manager manager */
+}
+
+/* Map the fd-* design tokens onto Tailwind color utilities. The values live on
+   :root / .dark below so light and dark themes swap at runtime. */
+@theme inline {
+  --color-fd-background: var(--color-fd-background);
+  --color-fd-foreground: var(--color-fd-foreground);
+  --color-fd-muted: var(--color-fd-muted);
+  --color-fd-muted-foreground: var(--color-fd-muted-foreground);
+  --color-fd-popover: var(--color-fd-popover);
+  --color-fd-popover-foreground: var(--color-fd-popover-foreground);
+  --color-fd-card: var(--color-fd-card);
+  --color-fd-card-foreground: var(--color-fd-card-foreground);
+  --color-fd-border: var(--color-fd-border);
+  --color-fd-primary: var(--color-fd-primary);
+  --color-fd-primary-foreground: var(--color-fd-primary-foreground);
+  --color-fd-secondary: var(--color-fd-secondary);
+  --color-fd-secondary-foreground: var(--color-fd-secondary-foreground);
+  --color-fd-accent: var(--color-fd-accent);
+  --color-fd-accent-foreground: var(--color-fd-accent-foreground);
+  --color-fd-ring: var(--color-fd-ring);
+  --color-fd-overlay: var(--color-fd-overlay);
+}
+
+:root {
+  --font-encode: 'Encode Sans Variable';
+  --font-geist-mono: 'Geist Mono Variable';
+  --font-caveat: 'Caveat Variable';
+
+  --color-fd-background: #faf7f0;
+  --color-fd-foreground: #1a1714;
+  --color-fd-muted: #efe9dd;
+  --color-fd-muted-foreground: #6b6358;
+  --color-fd-popover: #fffdf8;
+  --color-fd-popover-foreground: #1a1714;
+  --color-fd-card: #fffdf8;
+  --color-fd-card-foreground: #1a1714;
+  --color-fd-border: #e4dccb;
+  --color-fd-primary: #d6431f;
+  --color-fd-primary-foreground: #fffdf8;
+  --color-fd-secondary: #efe9dd;
+  --color-fd-secondary-foreground: #1a1714;
+  --color-fd-accent: #efe9dd;
+  --color-fd-accent-foreground: #1a1714;
+  --color-fd-ring: #d6431f;
+  --color-fd-overlay: rgba(26, 23, 20, 0.2);
+
+  /* Light-mode accent pops. The bright dark-mode values are washed out as text
+     on the cream ground — darken + saturate each so it clears WCAG AA. */
+  --color-ember: #b33210;
+  --color-acid: #0f7a29;
+  --color-sky: #1f5fb0;
+  --color-orchid: #6d28d9;
+  --color-pink: #bd3576;
+
+  /* Table status-glyph tokens — AA-tuned per theme. */
+  --status-warn: #92400e;
+  --status-bad: #b91c1c;
+  --status-ok: #047857;
+}
+
+.dark {
+  --color-fd-background: #100f0d;
+  --color-fd-foreground: #ece6d8;
+  --color-fd-muted: #1b1916;
+  --color-fd-muted-foreground: #aba297;
+  --color-fd-popover: #161410;
+  --color-fd-popover-foreground: #ece6d8;
+  --color-fd-card: #16140f;
+  --color-fd-card-foreground: #ece6d8;
+  --color-fd-border: #2a2620;
+  --color-fd-primary: #ff5d3b;
+  --color-fd-primary-foreground: #160c08;
+  --color-fd-secondary: #1d1a15;
+  --color-fd-secondary-foreground: #ece6d8;
+  --color-fd-accent: #221e18;
+  --color-fd-accent-foreground: #f3eee2;
+  --color-fd-ring: #ff5d3b;
+  --color-fd-overlay: rgba(0, 0, 0, 0.4);
+
+  --color-ember: #ff5d3b;
+  --color-acid: #4fe173;
+  --color-sky: #7bb0ff;
+  --color-orchid: #c9a3ff;
+  --color-pink: #ff6fb5;
+
+  --status-warn: #fbbf24;
+  --status-bad: #f87171;
+  --status-ok: #34d399;
+}
+
+:root {
+  --nub-code-background: #0b0a08;
+  --nub-code-foreground: #ece6d8;
+  --nub-code-muted: #9f988c;
+  --nub-code-border: #2a2620;
+  --nub-code-hairline: color-mix(in srgb, var(--nub-code-foreground) 16%, transparent);
+  --nub-code-track: color-mix(in srgb, var(--nub-code-foreground) 14%, transparent);
+  --nub-code-bar-muted: color-mix(in srgb, var(--nub-code-foreground) 68%, transparent);
+}
+
+.nub-code-panel {
+  background: var(--nub-code-background);
+  border-color: var(--nub-code-border);
+  color: var(--nub-code-foreground);
+  box-shadow: 0 30px 80px -40px rgb(0 0 0 / 0.9);
+}
+
+/* The code panels + shiki code blocks render on a near-black ground in BOTH
+   light and dark mode. Restore the bright dark-mode accent values inside these
+   panels so accent text + bench bars clear AA against the dark ground. */
+.nub-code-panel,
+.prose figure.shiki {
+  --color-ember: #ff5d3b;
+  --color-acid: #4fe173;
+  --color-sky: #7bb0ff;
+  --color-orchid: #c9a3ff;
+  --color-pink: #ff6fb5;
+}
+
+.nub-code-separator,
+.nub-code-row-border {
+  border-color: var(--nub-code-hairline);
+}
+
+.nub-code-fg {
+  color: var(--nub-code-foreground);
+}
+
+.nub-code-muted {
+  color: var(--nub-code-muted);
+}
+
+.nub-code-track {
+  background: var(--nub-code-track);
+}
+
+.nub-code-bar-muted {
+  background: var(--nub-code-bar-muted);
+}
+
+.nub-code-link:hover {
+  color: var(--nub-code-foreground);
+}
+
+.nub-code-panel .text-fd-foreground {
+  color: var(--nub-code-foreground);
+}
+
+.nub-code-panel .text-fd-muted-foreground {
+  color: var(--nub-code-muted);
+}
+
+/* Shiki code blocks (rendered by src/lib/rehype-shiki.ts) */
+.prose figure.shiki {
+  position: relative;
+  margin-block: 1.25rem;
+  overflow: hidden;
+  border: 1px solid var(--nub-code-border);
+  border-radius: 0.75rem;
+  background: var(--nub-code-background);
+  color: var(--nub-code-foreground);
+  box-shadow: 0 18px 45px -34px rgb(0 0 0 / 0.85), 0 1px 2px rgb(0 0 0 / 0.24);
+}
+
+.prose figure.shiki pre {
+  margin: 0;
+  padding: 0.9rem 0;
+  overflow-x: auto;
+  background: transparent;
+  font-size: 0.8125rem;
+  line-height: 1.65;
+}
+
+.prose figure.shiki code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: inherit;
+  counter-reset: line;
+}
+
+.prose figure.shiki .line {
+  display: block;
+  padding-inline: 1rem;
+}
+
+.prose figure.shiki .line:empty {
+  height: 1.65em;
+}
+
+.prose figure.shiki :is(pre, code, .line) {
+  color: var(--nub-code-foreground);
+}
+
+/* Fence title bar (```ts title="foo.ts") */
+.prose figure.shiki .nub-code-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-bottom: 1px solid var(--nub-code-hairline);
+  padding: 0.45rem 0.9rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--nub-code-muted);
+}
+
+/* Copy button on every code block (delegated click handler in src/main.tsx) */
+.prose figure.shiki .nub-code-copy {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.375rem;
+  color: var(--nub-code-muted);
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.prose figure.shiki:hover .nub-code-copy,
+.prose figure.shiki .nub-code-copy:focus-visible,
+.prose figure.shiki .nub-code-copy[data-copied] {
+  opacity: 1;
+}
+
+.prose figure.shiki .nub-code-copy:hover {
+  color: var(--nub-code-foreground);
+  background: color-mix(in srgb, var(--nub-code-foreground) 10%, transparent);
+}
+
+.prose figure.shiki:has(.nub-code-title) .nub-code-copy {
+  top: 0.3rem;
+}
+
+/* Wide code blocks (```ts wide) break out of the prose measure. */
+.prose figure.shiki[data-wide] {
+  width: min(100%, 56rem);
+  max-width: none;
+  margin-inline: calc(50% - min(50%, 28rem));
+}
+
+@media (max-width: 900px) {
+  .prose figure.shiki[data-wide] {
+    width: auto;
+    margin-inline: 0;
+  }
+}
+
+/* Docs fenced code: nudge 13px → 12.5px so an 80-column line fits the column
+   even on ~1280px laptops. */
+#nd-page figure.shiki pre {
+  font-size: 0.75rem;
+}
+
+/* Docs prose leading: Encode Sans's tall x-height makes 1.75 read dense. */
+#nd-page .prose p,
+#nd-page .prose li {
+  line-height: 1.9;
+}
+
+/* ```diff fences. The `nub:diff` transformer strips the leading +/- marker and
+   tags each changed line `data-diff="add|remove"`. */
+.prose figure.shiki .line[data-diff] {
+  color: var(--nub-code-foreground);
+}
+.prose figure.shiki .line[data-diff] span {
+  color: var(--nub-code-foreground);
+}
+.prose figure.shiki .line[data-diff='add'] {
+  background: rgba(63, 185, 110, 0.14);
+  box-shadow: inset 2px 0 0 rgba(63, 185, 110, 0.65);
+}
+.prose figure.shiki .line[data-diff='remove'] {
+  background: rgba(240, 98, 98, 0.13);
+  box-shadow: inset 2px 0 0 rgba(240, 98, 98, 0.6);
+}
+
+html {
+  font-feature-settings: 'kern', 'liga', 'calt';
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: var(--font-serif);
+  background: var(--color-fd-background);
+  color: var(--color-fd-foreground);
+  text-wrap: pretty;
+}
+
+/* Headings carry the display serif with tight, editorial spacing. */
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.015em;
+}
+
+/* Small UI labels / eyebrows: mono, tracked, uppercase. */
+.eyebrow {
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+/* Shiki comment tokens fail WCAG AA against the dark code window: lift them to
+   a warm muted that clears AA without losing the dimmed "this is a comment" read. */
+pre span[style*='#8B8B8B94'],
+pre span[style*='#6A737D'],
+pre span[style*='#6a737d'] {
+  color: var(--nub-code-muted) !important;
+}
+
+/* Shell fences (console/bash/sh/shell/…) get a terminal look via the
+   `nub:console` shiki transformer. Command lines carry `data-cmd`, output lines
+   `data-output`, and the `$ ` prompt is split into a `.console-prompt` span. */
+
+pre .line .console-prompt {
+  color: var(--color-ember) !important;
+  user-select: none;
+}
+
+pre .line[data-cmd] span:not(.console-prompt) {
+  color: var(--nub-code-foreground) !important;
+}
+
+pre .line[data-output] span {
+  color: var(--nub-code-muted) !important;
+}
+
+/* Geist Mono against the Encode Sans body: set a tick under x-height parity. */
+:not(pre) > code {
+  font-size: 0.95em;
+  letter-spacing: -0.005em;
+  font-variant-ligatures: none;
+  border: none;
+}
+
+/* Lift the inline-code tint a notch in dark mode. */
+.dark :not(pre) > code {
+  background-color: #2a2620;
+}
+
+/* Docs prose measure: 720px brings the article to a comfortable ~95 chars. */
+#nd-page {
+  max-width: 720px;
+}
+
+/* Docs prose: links, tables and inline code tuned for the dark editorial look */
+#nd-page .prose a {
+  text-decoration-color: color-mix(in srgb, var(--color-fd-muted-foreground) 60%, transparent);
+  text-underline-offset: 3px;
+}
+
+#nd-page .prose a:hover {
+  color: var(--color-fd-foreground);
+  text-decoration-color: currentColor;
+}
+
+/* Callout card (src/components/callout.tsx) */
+.nub-callout {
+  margin-block: 1.25rem;
+  overflow: hidden;
+  border: 1px solid var(--color-fd-border);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--color-fd-card) 60%, transparent);
+}
+
+.nub-callout-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--color-fd-border);
+  padding: 0.55rem 1rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--color-fd-muted-foreground);
+}
+
+.nub-callout-head svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  color: var(--color-fd-primary);
+}
+
+.nub-callout-head code {
+  font-size: 0.72rem;
+  background: transparent;
+  padding: 0;
+}
+
+.nub-callout-body {
+  padding: 0.9rem 1rem 1rem;
+  font-size: 0.9375rem;
+  line-height: 1.8;
+  color: var(--color-fd-muted-foreground);
+}
+
+.nub-callout-body > :first-child {
+  margin-top: 0;
+}
+
+.nub-callout-body > :last-child {
+  margin-bottom: 0;
+}
+
+.nub-callout-body p {
+  margin-block: 0.6rem;
+}
+
+/* Clickable elements always get the pointer cursor. */
+button:not(:disabled),
+[role='button'],
+[role='tab'],
+[role='menuitem'],
+summary,
+label[for],
+a[href] {
+  cursor: pointer;
+}
+
+::selection {
+  background: var(--color-ember);
+  color: #160c08;
+}
+
+/* Respect users who ask for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Toolkit carousel: the active tab's auto-advance progress bar fills L→R. */
+@keyframes toolkit-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* Sidebar scrollbar — slim, theme-aware. */
+.nub-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-fd-border) transparent;
+}

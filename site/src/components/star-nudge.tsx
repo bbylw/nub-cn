@@ -1,5 +1,3 @@
-'use client';
-
 /* An OPTIONAL "scribbled onto the page" nudge: a handwritten "Leave a star" note
    with a hand-drawn arrow that swoops RIGHT then UP from the word "star",
    its tip landing on the CENTER of the GitHub star pill's bottom edge — as if

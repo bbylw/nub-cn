@@ -1,5 +1,3 @@
-'use client';
-
 /**
  * On-page AI actions: a "Copy Markdown" button plus an "Open" dropdown with
  * "View Markdown", "Open in ChatGPT", "Open in Claude", and "Open in Cursor".
@@ -26,7 +24,7 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useCopyButton } from 'fumadocs-ui/utils/use-copy-button';
+import { useCopyButton } from '@/lib/use-copy-button';
 
 const PROMPT = (url: string) =>
   `Read ${url}, I want to ask questions about it.`;

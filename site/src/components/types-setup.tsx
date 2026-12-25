@@ -1,5 +1,3 @@
-'use client';
-
 import { useState, type ReactNode } from 'react';
 
 /* lucide `Clipboard` / `Check` glyphs (24×24 viewBox, stroke-width 2, rendered at

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { highlight } from 'fumadocs-core/highlight';
+import { lookup } from 'virtual:nub-highlights';
 
 /* A window chrome with the three traffic-light dots and no title label. */
 function Window({ children, className = '', size = 'sm' }: { children: ReactNode; className?: string; size?: 'sm' | 'lg' }) {
@@ -79,10 +79,10 @@ export function Terminal({
   );
 }
 
-/* A syntax-highlighted source card. Uses Fumadocs' shiki highlighter with the
-   warm `vesper` theme; the window background shows through (shiki's own bg is
-   dropped). Async server component — resolved at build time. */
-export async function Source({
+/* A syntax-highlighted source card. Highlighted at build time by
+   plugins/highlight.ts (same `vesper` theme as the docs); the window background
+   shows through (shiki's own bg is dropped). */
+export function Source({
   code,
   lang = 'tsx',
   className = '',
@@ -91,20 +91,19 @@ export async function Source({
   lang?: string;
   className?: string;
 }) {
-  const rendered = await highlight(code.trim(), {
-    lang,
-    theme: 'vesper',
-    components: {
-      pre: ({ style: _style, ...props }) => (
-        <pre
-          {...props}
-          className="nub-code-fg overflow-x-auto bg-transparent px-5 py-4 font-mono text-[0.8rem] leading-7"
-        />
-      ),
-    },
-  });
+  const rendered = lookup(lang, code.trim());
 
-  return <Window className={className}>{rendered}</Window>;
+  return (
+    <Window className={className}>
+      {rendered ? (
+        <div dangerouslySetInnerHTML={{ __html: rendered }} />
+      ) : (
+        <pre className="nub-code-fg overflow-x-auto bg-transparent px-5 py-4 font-mono text-[0.8rem] leading-7">
+          {code.trim()}
+        </pre>
+      )}
+    </Window>
+  );
 }
 
 /* A self-contained benchmark panel for MDX content: the homepage's

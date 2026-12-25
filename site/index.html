@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('theme');
+          var d = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var dark = t === 'dark' || (t !== 'light' && d);
+          document.documentElement.classList.toggle('dark', dark);
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
+    <title>Nub — Node.js 全能工具包</title>
+    <meta
+      name="description"
+      content="Nub 是一个 TypeScript 优先的 Node.js 工具包：在原生 Node 上运行 TypeScript 文件，更快的 npm run，兼容 pnpm 的包管理器，以及内置的 Node 版本管理器。无锁定。"
+    />
+    <!--app-head-->
+  </head>
+  <body class="flex min-h-screen flex-col antialiased">
+    <div id="root"><!--app-html--></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
