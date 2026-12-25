@@ -8,6 +8,7 @@ import { ToolkitTabs } from '@/components/toolkit-tabs';
 import { StarNudge } from '@/components/star-nudge';
 import { getLatestNode } from '@/lib/node-version';
 import { HomeNav } from '@/components/home-nav';
+import { Wordmark } from '@/components/wordmark';
 import { HOME_HEAD, useDocumentHead } from '@/lib/meta';
 
 export function HomePage() {
@@ -1309,20 +1310,26 @@ function FinalCta() {
   );
 }
 
-/* A footer link column: a small heading + a list of internal/external links. */
+/* A footer link column: a mono label + a list of internal/external links. Each
+   link is a block with its own padding, so the tap target clears the 40px mark on
+   a phone instead of the ~20px a bare text line gives. */
 function FooterCol({ title, links }: { title: string; links: [label: string, href: string][] }) {
+  const linkClass =
+    'inline-flex py-1.5 text-sm text-fd-muted-foreground transition-colors hover:text-fd-foreground'
   return (
     <div>
-      <p className="text-sm font-medium text-fd-foreground">{title}</p>
-      <ul className="mt-4 space-y-2.5">
+      <p className="font-mono text-[0.65rem] uppercase tracking-[0.16em] text-fd-muted-foreground/80">
+        {title}
+      </p>
+      <ul className="mt-3 flex flex-col">
         {links.map(([label, href]) => (
           <li key={href}>
             {href.startsWith('http') ? (
-              <a href={href} className="text-sm text-fd-muted-foreground hover:text-fd-foreground">
+              <a href={href} className={linkClass}>
                 {label}
               </a>
             ) : (
-              <Link to={href} className="text-sm text-fd-muted-foreground hover:text-fd-foreground">
+              <Link to={href} className={linkClass}>
                 {label}
               </Link>
             )}
@@ -1337,66 +1344,79 @@ function Footer() {
   const year = new Date().getFullYear();
   return (
     <footer className="border-t border-fd-border">
-      <Container className="py-14">
-        <div className="grid gap-10 sm:grid-cols-2 md:grid-cols-[2fr_1fr_1fr]">
-          <div className="max-w-xs">
-            <span className="font-display text-lg text-fd-foreground">
-              nub<span className="text-ember">.</span>
-            </span>
-            <p className="mt-3 text-sm leading-relaxed text-fd-muted-foreground">
-              Node.js 全能工具包。
-            </p>
+      <Container className="pb-10 pt-12 sm:pb-14 sm:pt-16">
+        {/* A narrower column than the page body: on a wide screen the three
+            groups read as one block instead of drifting to the far edges. */}
+        <div className="mx-auto max-w-5xl">
+          {/* Phone: the brand takes the full width and the two link columns sit
+              side by side underneath, so the footer stays roughly two screens
+              shorter than a single stacked column. */}
+          <div className="grid grid-cols-2 gap-x-6 gap-y-9 sm:grid-cols-[1.7fr_1fr_1fr] sm:gap-x-10">
+            <div className="col-span-2 flex flex-col items-start gap-3 sm:col-span-1">
+              <Link to="/" className="inline-flex items-center gap-2" aria-label="Nub 首页">
+                <img
+                  src="/icon.svg"
+                  alt=""
+                  width={24}
+                  height={24}
+                  className="size-6 rounded-[7px] ring-1 ring-fd-border"
+                />
+                <Wordmark />
+              </Link>
+              <p className="max-w-[26ch] text-sm leading-relaxed text-fd-muted-foreground">
+                Node.js 全能工具包。
+              </p>
+            </div>
+            <FooterCol
+              title="资源"
+              links={[
+                ['文档', '/docs'],
+                ['指南', '/guides'],
+                ['FAQ', '/docs/faq'],
+                ['GitHub', 'https://github.com/nubjs/nub'],
+                ['许可证', 'https://github.com/nubjs/nub/blob/main/LICENSE'],
+              ]}
+            />
+            <FooterCol
+              title="工具包"
+              links={[
+                ['文件运行器', '/docs/runtime'],
+                ['脚本运行器', '/docs/run'],
+                ['bin 运行器', '/docs/nubx'],
+                ['包管理器', '/docs/pm'],
+                ['版本管理器', '/docs/node'],
+                ['监听模式', '/docs/watch'],
+              ]}
+            />
           </div>
-          <FooterCol
-            title="资源"
-            links={[
-              ['文档', '/docs'],
-              ['指南', '/guides'],
-              ['FAQ', '/docs/faq'],
-              ['GitHub', 'https://github.com/nubjs/nub'],
-              ['许可证', 'https://github.com/nubjs/nub/blob/main/LICENSE'],
-            ]}
-          />
-          <FooterCol
-            title="工具包"
-            links={[
-              ['文件运行器', '/docs/runtime'],
-              ['脚本运行器', '/docs/run'],
-              ['bin 运行器', '/docs/nubx'],
-              ['包管理器', '/docs/pm'],
-              ['版本管理器', '/docs/node'],
-              ['监听模式', '/docs/watch'],
-            ]}
-          />
-        </div>
-        <p className="mt-12 flex items-center justify-center gap-1.5 border-t border-fd-border pt-6 text-xs text-fd-muted-foreground">
-          <span>© {year} Nub</span>
-          <span aria-hidden>·</span>
-          <a
-            href="https://github.com/nubjs/nub/blob/main/LICENSE"
-            className="inline-flex items-center gap-1 hover:text-fd-foreground"
-          >
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden
-              className="-translate-y-[1.5px]"
+          <div className="mt-10 flex flex-col items-center gap-2 border-t border-fd-border pt-6 text-xs text-fd-muted-foreground sm:mt-12 sm:flex-row sm:justify-between">
+            <span>© {year} Nub</span>
+            <a
+              href="https://github.com/nubjs/nub/blob/main/LICENSE"
+              className="inline-flex items-center gap-1 transition-colors hover:text-fd-foreground"
             >
-              <path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
-              <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
-              <path d="M7 21h10" />
-              <path d="M12 3v18" />
-              <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" />
-            </svg>
-            MIT
-          </a>
-        </p>
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+                className="-translate-y-[1.5px]"
+              >
+                <path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
+                <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
+                <path d="M7 21h10" />
+                <path d="M12 3v18" />
+                <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" />
+              </svg>
+              MIT
+            </a>
+          </div>
+        </div>
       </Container>
     </footer>
   );

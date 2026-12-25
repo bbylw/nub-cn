@@ -174,7 +174,10 @@ function Toc({ toc }: { toc: TocEntry[] }) {
 function Pager({ prev, next }: { prev?: NavItem; next?: NavItem }) {
   if (!prev && !next) return null
   return (
-    <nav aria-label="翻页" className="mt-16 grid grid-cols-2 gap-4 border-t border-fd-border pt-8">
+    <nav
+      aria-label="翻页"
+      className="mt-12 grid gap-3 border-t border-fd-border pt-6 sm:mt-16 sm:grid-cols-2 sm:gap-4 sm:pt-8"
+    >
       {prev ? (
         <Link
           to={prev.href}
@@ -186,12 +189,12 @@ function Pager({ prev, next }: { prev?: NavItem; next?: NavItem }) {
           <span className="font-medium text-fd-foreground">{prev.title}</span>
         </Link>
       ) : (
-        <span />
+        <span className="hidden sm:block" />
       )}
       {next ? (
         <Link
           to={next.href}
-          className="group col-start-2 flex flex-col items-end gap-1.5 rounded-lg border border-fd-border p-4 text-sm transition-colors hover:border-fd-primary/40 hover:bg-fd-accent/40"
+          className="group flex flex-col gap-1.5 rounded-lg border border-fd-border p-4 text-sm transition-colors hover:border-fd-primary/40 hover:bg-fd-accent/40 sm:col-start-2 sm:items-end"
         >
           <span className="inline-flex items-center gap-1 text-xs text-fd-muted-foreground">
             下一页 <ChevronRight />
