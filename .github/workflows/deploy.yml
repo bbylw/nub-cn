@@ -23,31 +23,27 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
-        with:
-          package_json_file: site/package.json
 
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: site/pnpm-lock.yaml
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
 
       - name: Install dependencies
-        working-directory: ./site
         run: pnpm install --frozen-lockfile
 
       - name: Build
-        working-directory: ./site
         run: pnpm build
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: ./site/dist
+          path: ./dist
 
   deploy:
     environment:
