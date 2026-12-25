@@ -1,0 +1,100 @@
+---
+title: Corepack 风格垫片
+description: 裸包管理器命令的可选垫片。安装后，裸 pnpm、npm 或 yarn 命令会通过 Nub 路由到项目固定的包管理器，前面没有额外的 Node 进程。
+---
+
+默认的 Nub 使用不需要垫片：`nub install`、`nub add` 和 `nub run` 在 Nub 自己的引擎上工作，固定项告诉它们遵循哪个包管理器的锁文件和配置。垫片为裸 `pnpm`、`npm` 或 `yarn` 命令运行确切固定的发布，无论你是自己输入，还是由你无法控制的工具调用。
+
+<ShimDemo />
+
+每个垫片都是 Nub 二进制文件的硬链接，因此包管理器前面不会启动 Node 进程。在冷缓存上，第一条命令会提供固定版本，然后在项目的 Node 下启动其启动器。暗淡的 `(via nub shim)` 行会标明管理器和版本，并输出到 stderr，因此管道中的 stdout 保持干净。
+
+pnpm 12 以原生二进制形式发布，垫片运行它的方式与 Corepack 相同：pnpm 自己的启动器在首次使用时下载二进制，并将其保存在缓存包旁边，因此后续运行无需网络。从 pnpm 12.11.0 起，该下载遵循 `.npmrc` 中的 registry 和凭据。更早的 12.x 版本忽略 `.npmrc`，因此用 `COREPACK_NPM_REGISTRY` 将其指向私有镜像，如需认证则使用 `COREPACK_NPM_TOKEN`。
+
+垫片位于以下第一个存在的目录：
+
+- `$XDG_DATA_HOME/nub/shims` — 当该变量已设置时
+- `%LOCALAPPDATA%\nub\shims` — Windows
+- `~/.local/share/nub/shims`
+
+垫片不选择管理器；由 `package.json` 中的 `packageManager` 固定项决定。使用 [`nub pm use`](/docs/pm#nub-pm-use) 设置它，它从不修改你的 PATH。
+
+安装垫片还会在你的 shell 配置文件（如 `~/.zshrc`）中写入一行，将其目录添加到 PATH。传递 `--no-modify-path` 可跳过该编辑并改为打印该行：
+
+```sh
+nub pm shim --no-modify-path   # 为后续重新运行记住此选择
+nub pm shim --modify-path      # 再次编辑该文件
+```
+
+## 默认严格
+
+在固定项目中，垫片拒绝运行不同的包管理器，因为那会写入竞争的锁文件和 `node_modules`。错误会指出应改运行的命令：
+
+```console
+$ yarn add react   # ❌ 此项目使用了错误的包管理器
+nub: the nub package-manager shims on your PATH (installed via
+     `nub pm shim`) intercepted this.
+This project pins pnpm (via package.json#packageManager) — refusing to
+run yarn.
+A different package manager here would write a competing lockfile
+and node_modules.
+
+  run instead:  pnpm add react
+  to bypass:    invoke the system yarn by absolute path,
+                or remove the shims: nub pm unshim
+```
+
+无论固定项如何，某些命令都会回退到系统工具，因此 `npm create vite` 在 pnpm 项目中可用：
+
+- 每个管理器的 `npx` 和 `pnpx` 命令，以及 `init`、`create`、`dlx` 和 `exec` 动词
+- 从不接触项目的命令：全局安装（`npm install -g`）以及 registry 和账户命令，如 `npm login`、`npm whoami` 和 `npm view`
+- 安装期间由生命周期脚本生成的包管理器
+
+`npm publish` 仍会拒绝，因为它会打包项目。
+
+## 缺少系统管理器
+
+未固定的命令会回退到系统管理器。当没有系统管理器时（例如在全新机器或最小容器中），垫片会运行一个默认版本：已提交锁文件隐含的版本系列，没有锁文件时则为 registry 的 `latest`。它会在 stderr 上说明该选择，且不写入固定项。
+
+解析出的 `latest` 会被记住 24 小时，当 registry 不可达时会重用上次解析的版本。
+
+## 在 Nub 引擎上运行 npm 安装
+
+有一个可选项可将 npm 的两个安装动词路由到 Nub 的引擎，而不是固定的 npm：
+
+```sh
+nub pm shim --route-installs      # 开启路由
+nub pm shim --no-route-installs   # 关闭路由，保留垫片
+```
+
+开启路由后，在有 `package-lock.json` 的项目中，裸 `npm ci` 会运行 `nub ci`，裸 `npm install` 会运行 `nub install`，使用同一锁文件：
+
+```console
+$ npm ci
+npm ci → nub ci (via nub shim)
+```
+
+其他每个 npm 命令都会按输入的原样 argv 运行真正的 npm。对于两个安装动词，由输入决定：
+
+| npm 输入 | 路由后的安装 |
+| --- | --- |
+| `--ignore-scripts` | 转换 |
+| `--omit=dev`、`--production`、`NODE_ENV=production` | 转换 |
+| `--omit=optional` | 转换 |
+| `--include` | 转换；无论顺序如何都优先于 `--omit`，与 npm 一致 |
+| `--no-audit`、`--no-fund`、`--prefer-offline`、日志级别和进度标志 | 接受并忽略 |
+| `--legacy-peer-deps`、`--workspace`、`--prefix`、`--no-package-lock` | 不路由；运行真正的 npm |
+| 指定包名、全局安装 | 不路由；运行真正的 npm |
+| 安装期间由生命周期脚本生成的 `npm install` | 不路由；运行真正的 npm |
+
+路由后的安装会像 npm 一样运行每个生命周期脚本，使用 PATH 上的 `node`。它不查询 Node 固定项，也不提供任何版本，并且仅在省略开发依赖时向脚本传入 `NODE_ENV=production`。项目或用户 `.npmrc` 中的 `ignore-scripts=true`，或环境中的 `npm_config_ignore_scripts` 都会生效，命令行上的 `--ignore-scripts=false` 优先于它们。
+
+## 移除垫片
+
+`nub pm unshim` 命令会删除垫片目录和 PATH 块，恢复之前的 `pnpm`。它还会移除安装路由。
+
+```console
+$ nub pm unshim
+nub pm unshim: removed /Users/you/.local/share/nub/shims
+  PATH: removed the shims block from /Users/you/.zshrc
+```

@@ -1,0 +1,109 @@
+---
+title: Vercel
+description: Vercel 不预装 Nub，但安装命令由你替换，因此一行即可把 CLI 放到 PATH 上供余下的构建使用。
+---
+
+[Vercel](https://vercel.com) 的构建镜像不包含 Nub，但它允许你替换安装命令。于是 Nub 运行安装与构建；部署的 Functions 仍运行在 Vercel 的 Node 运行时上。
+
+## 构建设置
+
+在 `vercel.json` 中设置两个命令。安装脚本获取静态二进制文件，然后 Nub 安装依赖并运行构建：
+
+```json title="vercel.json" wide
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "curl -fsSL https://nubjs.com/install.sh | bash && export PATH=$HOME/.nub/bin:$PATH && nub ci",
+  "buildCommand": "export PATH=$HOME/.nub/bin:$PATH && nub run build"
+}
+```
+
+干净安装需要一个与清单匹配的已提交锁文件。
+
+<Callout type="warn" title="导出 PATH —— 不要用路径直接调用二进制文件">
+  直接调用 `$HOME/.nub/bin/nub` 会让它启动的所有进程的 `PATH` 上都没有 Nub，于是调用 `nub` 或 `nubx` 的脚本会以 `nub: command not found` 失败。安装与构建命令在不同的 shell 中运行，因此两者都需要导出。
+</Callout>
+
+<Callout>
+阅读 vercel.com 上配置构建的[完整文档](https://vercel.com/docs/builds/configure-a-build)。
+</Callout>
+
+## HTTP 端点
+
+`api/` 下的文件会成为 Vercel Functions。这个端点让部署可被测试：
+
+```ts title="api/alive.ts"
+export default function handler(
+  _request: unknown,
+  response: {
+    status(code: number): { json(body: unknown): void };
+  },
+) {
+  response.status(200).json({
+    alive: true,
+    provider: "vercel",
+    runtime: "vercel-node",
+  });
+}
+```
+
+## 部署
+
+从 Vercel 控制台连接仓库，或用 CLI 部署：
+
+```bash
+nubx -y vercel deploy --prod
+curl --fail https://PROJECT.vercel.app/api/alive
+# {"alive":true,"provider":"vercel","runtime":"vercel-node"}
+```
+
+构建日志会显示安装脚本获取的 Nub 版本以及构建运行的 Node。这里项目的 `build` 脚本是 `nub build.ts`：
+
+```console
+Installed nub v{{NUB_VERSION}} (with nubx) to /vercel/.nub/bin/nub
+Removing existing node_modules...
+dependencies:
++ kleur@4.1.5
+$ nub build.ts
+Built with nub-on-node on v24.15.0
+Build Completed in /vercel/output [4s]
+```
+
+## Node 版本
+
+Vercel 选择 Node 版本，Nub 运行在其上，因此在 Vercel 侧固定它：
+
+- Project Settings → Node.js Version
+- `package.json` 中的 `engines.node`
+
+Nub 也读取 `engines.node`，所以这一处写法同时固定两者。
+
+<Callout>
+阅读 vercel.com 上 Node.js 运行时的[完整文档](https://vercel.com/docs/functions/runtimes/node-js)。
+</Callout>
+
+## devDependency 替代方案
+
+把 CLI 添加为 devDependency 同样可行，`vercel.json` 保持为空，并在清单中固定 Nub 版本：
+
+```json title="package.json"
+{
+  "devDependencies": {
+    "@nubjs/nub": "^{{NUB_VERSION}}"
+  },
+  "scripts": {
+    "build": "nubx vite build"
+  }
+}
+```
+
+Vercel 自动检测的安装会把 `nub` 和 `nubx` 链接到 `node_modules/.bin`。完整模式见[托管构建器](/docs/deployment#托管构建器)。
+
+<Callout>
+  排除 devDependencies 的安装会把 CLI 一并丢掉。项目在无 devDependencies 时构建，请改为替换安装命令。
+</Callout>
+
+## 运行时边界
+
+部署的 Vercel Function 运行在 Vercel 的 Node 运行时上，因为 Vercel 拥有函数入口，不运行项目的 Dockerfile。静态产物和输出普通 Node 函数的框架可以正常工作。
+
+当请求时执行的代码需要 Nub 的运行时增强时，请使用[容器提供商](/docs/deployment#容器服务)。

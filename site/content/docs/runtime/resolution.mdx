@@ -1,32 +1,32 @@
 ---
 title: 模块解析
-description: Nub 在 Node 之上分层的 TypeScript 感知解析——tsconfig 路径别名和 baseUrl、extends 链、无扩展名导入，以及 JavaScript 到 TypeScript 扩展名交换。
+description: Nub 在 Node 之上叠加的 TypeScript 感知解析，涵盖 tsconfig 路径别名和 baseUrl、extends 链、无扩展名导入、JavaScript 到 TypeScript 的扩展名交换，以及尚未构建的工作区包。
 ---
 
-Nub 在 Node 自身的解析器之上添加了 TypeScript 感知的解析层。
+如果你的编辑器的转到定义能跟随某个导入，且 `tsc` 接受它，Nub 在运行时会以相同方式解析。无需 `tsconfig-paths` 包，也无需构建步骤。
 
 ```ts
-// tsconfig.json paths 别名 — 无需额外工具即可工作
+// tsconfig.json paths 别名
 import { db } from "@db";
 
-// 无扩展名 — 解析 ./config.ts
+// 无扩展名，解析 ./config.ts
 import { config } from "./config";
 
-// .js→.ts 交换 — 磁盘上没有 .js 时解析 ./handler.ts
+// .js→.ts 交换，磁盘上没有 .js 时解析 ./handler.ts
 import { handler } from "./handler.js";
 ```
 
-如果你的编辑器的转到定义在导入上工作且 `tsc` 接受它，Nub 在运行时以相同方式解析——不需要 `tsconfig-paths` 包，不需要构建步骤。Nub 只负责 Node 没有意见的情况：`tsconfig.json` 路径别名、TypeScript 文件中的无扩展名导入，以及 `.js`→`.ts` 发射约定交换。其他一切（node_modules、`exports` / `imports` 映射、导出条件、包名）原封不动地回退到 Node。
+其他一切交给 Node 自身的解析器：包名、`exports` 和 `imports` 映射、导出条件，以及进入声明了 `exports` 的依赖的每个子路径。
 
-## `tsconfig.json`
+## 来自 `tsconfig.json` 的设置
 
-Nub 读取最近的 `tsconfig.json` 并在运行时应用其解析设置——`paths`、`baseUrl`、`extends`——与你的编辑器和 `tsc` 已做的一致。
+Nub 读取最近的 `tsconfig.json`，并在运行时应用 `paths`、`baseUrl` 和 `extends`。
 
 ### `paths`
 
-`compilerOptions.paths` 和 `compilerOptions.baseUrl` 映射无需额外工具即可解析 `@/...` 风格的别名。
+`compilerOptions.paths` 映射解析 `@/...` 风格的别名，适用于任何导入文件，包括 `.js`。
 
-```json
+```json title="tsconfig.json"
 {
   "compilerOptions": {
     "baseUrl": ".",
@@ -43,90 +43,186 @@ import { db } from "@db";
 import { Button } from "@/components/Button";
 ```
 
-匹配遵循 `tsc` 规则：精确模式整体获胜，在通配符模式中最长匹配前缀获胜。Node 内置始终优先——`import "os"` 是 `node:os`，不是 `baseUrl/os.ts`。
+匹配遵循 `tsc` 规则：精确模式优先，然后是匹配的最长通配符前缀。Node 内置始终优先，因此 `import "os"` 是 `node:os`，绝不会是 `baseUrl/os.ts`。位于 `node_modules` 内的目标（例如 `"*": ["./node_modules/*"]`）会像普通导入一样通过包的 `exports` 解析。
 
-路径别名从任何文件工作，不只是 TypeScript 文件——导入 `paths` 别名的 `.js` 文件也解析它。（下方的无扩展名和 `.js`→`.ts` 行为是限定到 TypeScript 系列父文件的。）
+<Callout>
+阅读 typescriptlang.org 上关于 `paths` 的[完整文档](https://www.typescriptlang.org/tsconfig/paths.html)。
+</Callout>
 
 ### `baseUrl`
 
-设置了 `baseUrl` 且没有匹配的 `paths` 条目时，裸说明符相对于基础目录解析。`import "lib/config"` 自行找到 `baseUrl/lib/config.ts`。
+设置了 `baseUrl` 且没有匹配的 `paths` 条目时，裸说明符相对于基础目录解析。
 
-```json
+```json title="tsconfig.json"
 { "compilerOptions": { "baseUrl": "." } }
 ```
 
 ```ts
-import { config } from "lib/config";   // 解析 <baseUrl>/lib/config.ts
+import { config } from "lib/config";   // <baseUrl>/lib/config.ts
+import { z } from "zod";               // 没有 <baseUrl>/zod：node_modules
 ```
-
-没有 `baseUrl` 相对文件的裸说明符回退到 Node 的 node_modules 解析。
 
 ### `extends`
 
-Nub 向上遍历到最近的 `tsconfig.json` 并遵循 `extends` 链，包括数组 `extends`（后面的条目优先）和通过 node_modules 解析的包 extends 如 `extends: "@tsconfig/node20/tsconfig.json"`。TS 5.5 的 `${configDir}` 模板相对于消费配置的目录插值。
+Nub 像 `tsc` 一样遵循 `extends` 链，包括数组形式的 `extends`、来自包（如 `@tsconfig/node20/tsconfig.json`）的配置，以及 `${configDir}` 模板。
 
-配置每进程读取一次。编辑你的 `tsconfig.json` 并重启进程——或让 [`nub watch`](/docs/watch) 为你重启。
+配置在每个进程中只读取一次。编辑 `tsconfig.json` 后，请重启进程，或在 [`nub watch`](/docs/watch) 下运行，它会为你重启。
 
 ## 无扩展名导入
 
-在 TypeScript 系列文件中，无扩展名导入按 `tsc` 解析的方式解析——`import "./foo"` 找到 `./foo.ts`。这是大多数 TypeScript 代码库使用的约定模式。
+在 TypeScript 文件中，不带扩展名的相对导入会按 `tsc` 解析它的方式解析。
 
 ```ts
-// 从 .ts / .tsx / .mts / .cts 文件：
-import { config } from "./config";   // 解析 ./config.ts
-// 解析 ./fixtures/index.ts（或其 package.json "main"）
-import data from "./fixtures";
+// 从 .ts / .tsx / .mts / .cts 文件
+import { config } from "./config";   // ./config.ts
+import data from "./fixtures";       // ./fixtures/index.ts 或 "main"
 ```
 
-探测顺序是扩展名感知的——它取决于父文件的扩展名：
+探测顺序取决于导入文件的扩展名：
 
 ```text
 .ts  父文件 →  .ts  .tsx  .js  .jsx  .json
-.tsx 父文件 →  .tsx  .ts  .jsx  .js  .json   # JSX 扩展名排在前面
+.tsx 父文件 →  .tsx  .ts  .jsx  .js  .json
 .mts 父文件 →  .mts  .ts  .mjs  .js  .json
 .cts 父文件 →  .cts  .ts  .cjs  .js  .json
 ```
 
-目录导入在回退到探测 `index.<ext>` 之前遵循该目录的 `package.json` `"main"`，使用相同的父文件感知顺序。只查询 `"main"`——`exports` 从不为目录路径导入读取，与 Node 一致，Node 只为包名解析遵循 `exports`。
+目录导入先读取该目录的 `package.json` 的 `"main"`，然后以相同顺序探测 `index`。普通 `.js` 文件仍需要相对扩展名，与 Node 下相同。
 
-此探测限定到带相对说明符的 TypeScript 系列父文件（`.ts` / `.tsx` / `.mts` / `.cts`）。普通 `.js` 文件保持对扩展名严格，与原生 Node 完全一样。
+## 扩展名交换
 
-## .js → .ts 解析
-
-在 `moduleResolution: "nodenext"` 下，`tsc` 要求相对导入带 `.js` 扩展名，即使磁盘上的文件是 `.ts`。Nub 在运行时反转这一点，所以相同的源码在构建前后都能运行。
+在 `moduleResolution: "nodenext"` 下，`tsc` 要求对 `.ts` 文件的导入使用 `.js` 扩展名。Nub 会将写入的 `.js` 映射到磁盘上的 `.ts`。
 
 ```ts
 // 没有 ./handler.js 时解析 ./handler.ts
 import { handler } from "./handler.js";
+
+// 也适用于进入 TypeScript 工作区包的包子路径
+import { createPrompt } from "@repo/lib/prompt.js";
 ```
 
-字面扩展名始终优先：磁盘上真实的 `./handler.js` 按原样使用，交换仅在写入的扩展名指向不存在的文件时触发。相同的重写覆盖 `.jsx → .tsx`、`.mjs → .mts` 和 `.cjs → .cts`——同样，真实的 `.cjs` 优先于同级的 `.cts`。这是 `tsc`/`tsx` 的发射约定，不是对文件类型的猜测。
+交换仅在写入的文件不存在时生效。它还会将 `.jsx` 映射到 `.tsx`、`.mjs` 映射到 `.mts`、`.cjs` 映射到 `.cts`。
 
-## 什么回退到 Node
+## 包子路径
 
-Nub 只解析 Node 没有意见的 TypeScript 感知情况。其他一切都是 Node 的工作，由 Node 自身的解析器原封不动处理：
+进入没有 `exports` 映射的依赖的子路径也会被探测，适用于任何导入文件。无扩展名的子路径会找到磁盘上的文件，而 `main` 指向 TypeScript 的工作区包也可通过子路径解析。
 
-- `node_modules` 解析
-- `exports` / `imports` 映射
-- 导出条件
-- 包名
+```ts
+// node_modules/prismjs/components/prism-python.js
+import "prismjs/components/prism-python";
+
+// 一个 "main": "./index.ts" 的工作区包：packages/lib/prompt.ts
+import { createPrompt } from "@repo/lib/prompt";
+
+// 目录子路径：qs/lib/index.js
+import { parse } from "qs/lib";
+```
+
+子路径的探测顺序是固定的：
+
+```text
+.js  .json  .ts  .tsx
+```
+
+JavaScript 排在前面，因为 Nub 不转译 `node_modules` 内部，已发布包的 `.ts` 文件是未随包发布的源码。符号链接的工作区包不包含 `.js`，因此探测会到达其 TypeScript。
+
+<Callout>声明了 `exports` 的依赖永远不会被探测。其映射单独决定哪些路径可达，与 Node 上相同。</Callout>
+
+## 未构建的工作区包
+
+工作区包通常将 `main`、`exports` 或 `imports` 指向其 tsconfig 的 `outDir`。在该输出构建之前，Nub 会运行 `tsc` 构建它的源码。
+
+```json title="packages/lib/package.json"
+{
+  "name": "@repo/lib",
+  "main": "./dist/index.js",
+  "imports": { "#utils/*": "./dist/utils/*" }
+}
+```
+
+当包的 `tsconfig.json` 中设置 `"rootDir": "src"` 和 `"outDir": "dist"` 时，每个路径都会从 `dist` 映射到 `src`：
+
+```ts
+// packages/lib/src/index.ts
+import { createPrompt } from "@repo/lib";
+
+// 包内部：packages/lib/src/utils/format.ts
+import { format } from "#utils/format.js";
+```
+
+只有缺失的文件才会映射，因此包一旦构建完成，Node 会加载其输出。入口文件也会映射：`nub dist/index.js` 会运行 `src/index.ts`。扩展名按 `tsc` 的方式映射：`.js` 到 `.ts` 或 `.tsx`，`.mjs` 到 `.mts`，`.cjs` 到 `.cts`。
+
+由包自身的 `tsconfig.json` 决定，并遵循 `extends`。扩展配置中的路径仍相对于该配置，因此由每个包共享的基础配置会用 `${configDir}` 编写它们：
+
+```json title="tsconfig.base.json"
+{
+  "compilerOptions": {
+    "rootDir": "${configDir}/src",
+    "outDir": "${configDir}/dist"
+  }
+}
+```
+
+没有 `rootDir` 时，输出会从 tsconfig 包含文件的公共目录映射回来（`tsc` 在 6.0 之前推断的方式），或从 tsconfig 自身所在目录映射（此后的默认值）。当 `"include": ["src"]` 时，`dist/index.js` 和 `dist/src/index.js` 都会映射到 `src/index.ts`，而 `include` 之外的文件永远不会被解析。安装到 `node_modules` 中的包永远不会映射，而链接到那里的工作区包会映射。
+
+你自己的解析钩子会先看到 Node 的错误，因此其回退优先。一旦完成映射，源码在所有地方都是答案，包括 `import.meta.resolve()` 和 `try` 内的 `require()`。在 Node 22.15 之前，以及带 `--import` 或 `--loader` 标志的 24.12 之前，Nub 在 Node 的加载器线程中解析 `import`。在那里，你的 `module.register()` 钩子或 `--loader` 会关闭 `import` 的映射，Node 的错误仍然生效。在其他地方，Nub 的钩子先于这些钩子运行，因此这样的钩子自身抛出的未找到错误也会被映射。
+
+## 导出条件
+
+在 [nub.jsonc](/docs/config#conditions) 中添加你自己的条件，项目中的每次解析都会与它们匹配，包括裸说明符的[预加载](/docs/config#preload)。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "conditions": ["development"]  // 在 "default" 之前匹配
+}
+```
+
+```json title="node_modules/example/package.json"
+{
+  "exports": {
+    ".": {
+      "development": "./development.js",
+      "default": "./production.js"
+    }
+  }
+}
+```
+
+<Callout>
+阅读 nodejs.org 上关于包入口点和条件的[完整文档](https://nodejs.org/api/packages.html)。
+</Callout>
+
+## `nub` 条件
+
+Nub CLI 在每次增强运行时都会匹配 `nub` 条件，因此为其发布分支的包会解析到那里。它的工作方式类似于那些运行时设置的 `bun` 和 `deno` 条件。
+
+```json title="node_modules/example/package.json"
+{
+  "exports": {
+    ".": {
+      "nub": "./dist/nub.js",
+      "default": "./dist/index.js"
+    }
+  }
+}
+```
+
+请将该分支指向 JavaScript。`node_modules` 内的文件[从不被转译](/docs/runtime/typescript#普通-javascript)，因此 TypeScript 目标会加载失败。
+
+在 `--node` 下的运行不会匹配该条件，独立的[运行器](https://www.npmjs.com/package/@nubjs/runner)也不会，因此文件在它下面解析的方式与在 tsx 下相同。两者都会落到 `default`。
 
 ## Yarn Plug'n'Play
 
-Yarn 以 PnP 模式安装的项目直接运行——Nub 自动启用 Plug'n'Play，无需标志无需设置。从工作目录向上遍历，Nub 在项目根目录检测到 `.pnp.cjs` 并在其自身预加载之前注入（快速层上 `--require .pnp.cjs`，兼容层上 `NODE_OPTIONS` 等价物），所以 PnP 的解析器补丁先安装，Nub 的 TypeScript 解析在其之上分层。
+Nub 会自动启用 Plug'n'Play。它检测项目根目录的 `.pnp.cjs`，并在自身预加载之前加载它，因此 PnP 解析适用于文件运行、`nub run` 和 `nubx`。
 
 ```bash
-nub index.ts        # .pnp.cjs 被自动检测和加载
-nub run build       # 运行脚本和 nubx 也相同
+nub index.ts        # 自动检测并加载 .pnp.cjs
+nub run build       # 运行脚本和 nubx 也一样
 ```
 
-`require` 和 `import` 在 PnP 下都解析，通过不同路径：
+`require` 和 `import` 都能在 PnP 下解析，包括存储在 `.yarn/cache` 中 zip 形式的包。Nub 运行 PnP 项目；它不生成 PnP 安装。
 
-| 模块系统 | 解析方式 |
-|---|---|
-| CommonJS（`require`） | PnP 自身的 `_resolveFilename` 补丁，由注入的 `--require .pnp.cjs` 安装 |
-| ESM（`import`） | Nub 的解析钩子调用 `pnpapi.resolveRequest`——遵循导入条件（双包选择其 `import` 构建）并标记格式（zip 存储的纯 ESM 加载为 ESM） |
-
-Nub 不注册 Yarn 的 `.pnp.loader.mjs`（其 ESM 解析器与快速层的 `module.registerHooks` 冲突），所以相同的 `pnpapi.resolveRequest` 路径服务两个层级。
-
-它在整个支持的 Node 范围（18.19+）上工作，在 macOS、Linux 和 Windows 上——包括 zip 存储包的 `import` 和通过 `nubx` 运行 zip 存储的二进制文件。这是运行时*运行* PnP 项目；Nub 的安装器自身不产生 PnP 安装——那仍是 Yarn 的工作。包 `extends` 链通过 node_modules 遍历而非 PnP API 解析——这仍覆盖常见的 npm / pnpm 安装。
+<Callout>
+阅读 yarnpkg.com 上关于 Plug'n'Play 的[完整文档](https://yarnpkg.com/features/pnp)。
+</Callout>

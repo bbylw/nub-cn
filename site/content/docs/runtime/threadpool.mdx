@@ -1,0 +1,38 @@
+---
+title: 线程池
+description: Nub 把 libuv 的线程池调整到进程可用的核心数，而不是 Node 固定的四个，并在 Linux 上以更低的优先级运行多出的线程。
+---
+
+Node 把异步 `fs`、`dns.lookup`、异步 `zlib` 和 `crypto`，以及 `bcrypt`、`sharp` 等原生插件放在 libuv 的线程池上运行，而该线程池在任何机器上都是四个线程。Nub 在启动 Node 时设置 `UV_THREADPOOL_SIZE`，把它调整到进程可用的核心数。
+
+```sh
+nub server.ts                        # 按核心数调整：16 vCPU 上为 16
+node server.ts                       # 4 个线程的池
+UV_THREADPOOL_SIZE=6 nub server.ts   # 你的值，原样使用
+```
+
+大小取四与可用核心数的较大者，因此容器得到的是它的 CPU 配额而不是宿主机的核心数。容器的线程限制会封顶，Windows 上最多到八。
+
+<Callout>
+阅读 docs.libuv.org 上线程池的[完整文档](https://docs.libuv.org/en/v1.x/threadpool.html)。
+</Callout>
+
+## 优先级
+
+在 Linux 上，前四个之外的线程以 [nice](https://man7.org/linux/man-pages/man7/sched.7.html) 10 运行。机器空闲时它们全速运行；竞争时它们把大部分 CPU 让给同一 cgroup 内的其他线程，包括你的事件循环。
+
+## 子进程
+
+你的应用派生的进程（包括 `cluster` worker）以 Node 默认的四个开始。通过 `nub` 运行的子进程会重新调整。你在 shell 或环境变量文件中设置的 `UV_THREADPOOL_SIZE` 会像在 Node 下一样被继承。
+
+## 退出调整
+
+你自己设置的 `UV_THREADPOOL_SIZE` 优先，无论是来自 shell 还是环境变量文件。在 Node 22.17 及更新版本上，程序在首次使用线程池之前设置的值同样优先，与 Node 下一致：
+
+```ts
+process.env.UV_THREADPOOL_SIZE = "4";
+```
+
+线程池大小同时也是同时运行的任务数，因此缩放大型图片这类内存密集的工作在更大的池里会有更多并发在途。内存而非 CPU 是瓶颈时，请设置更小的值。
+
+在 [`--node`](/docs/runtime#--node) 或 [`NODE_COMPAT`](/docs/runtime#node_compat) 下，线程池保持 Node 的默认值。

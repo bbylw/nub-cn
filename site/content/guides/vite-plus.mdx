@@ -1,0 +1,53 @@
+---
+title: Nub 与 Vite+ 对比
+description: Nub 与 Vite+ 在哪里重叠、在哪里不同。Nub 是原生 Node 上的包管理器与运行时层；Vite+ 是一体化的前端工具链。
+---
+
+Nub 和 [Vite+](https://viteplus.dev) 在日常 Node 工作流上有重叠：两者都能运行 `package.json` 脚本和包二进制文件，也都能提供项目的 Node 版本。除此之外它们不同。Nub 是原生 `node` 上的运行时与包管理器；Vite+ 是 Vite 团队的一体化前端工具链。
+
+| 功能 | Nub | Vite+ |
+| --- | :-: | :-: |
+| 脚本运行器（`npm run` 等价物） | ✅ | ✅ |
+| bin 运行器（`npx`） | ✅ | ✅ |
+| Node.js 版本管理器（`nvm`） | ✅ | ✅ |
+| TypeScript 运行器（`tsx`） | ✅ | ❌ |
+| 包管理器 | ✅ | ❌ — 透传 |
+| 包管理器垫片（`corepack`） | ✅ | 🟡 — 仅 npm |
+| 开发服务器 | ❌ — 自带 | ✅ — Vite |
+| 打包器 | ❌ — 自带 | ✅ — Rolldown |
+| 格式化器 | ❌ — 自带 | ✅ — Oxfmt |
+| 检查器 | ❌ — 自带 | ✅ — Oxlint |
+| 类型检查器 | ❌ — 自带 | ✅ — tsgo（内置） |
+| 测试运行器 | ❌ — 自带 | ✅ — Vitest |
+
+## 运行文件
+
+两者都在项目的 Node 版本上运行文件。区别在于文件被如何处理。
+
+```bash
+nub app.ts        # 增强后运行在原生 Node 上
+vp node app.ts    # 纯 Node
+```
+
+Nub 在原生 `node` 二进制文件上增强它运行的文件：
+
+- **TypeScript** —— 完整语法面：枚举、装饰器、参数属性、`import =` 以及无扩展名导入
+- **JSX** —— `.jsx` 和 `.tsx` 直接运行，运行时从你的 `tsconfig` 解析
+- **模块解析** —— 运行时应用 `tsconfig` 的 `paths`、`baseUrl` 和 `extends`
+- **环境变量文件** —— 自动加载 `.env` 和 `.env.[mode]`
+- **数据导入** —— YAML、TOML、JSON5、JSONC 和文本文件像 JSON 一样加载
+- **填充 API** —— `Worker`、Web Storage、`Temporal`、`URLPattern` 以及其他较新的全局变量
+
+用 `vp node` 运行文件是未增强的。它依赖 Node 自带的类型擦除，没有能感知 `tsconfig` 的解析，也没有上述加载器或填充。
+
+Nub 转译 TypeScript 但不做类型检查；请自带类型检查器。
+
+## 包管理
+
+Nub 是完整的包管理器，由内嵌的 [aube](https://github.com/jdx/aube) 引擎驱动。它解析依赖图、链接 `node_modules`，并往返项目已有的锁文件。
+
+Vite+ [透传](https://viteplus.dev/guide/env)给已有的包管理器：在 pnpm 项目中，`vp install` 运行 pnpm 的安装。
+
+## 前端工具链
+
+Vite+ 的范围更广。它把上表中的开发服务器、打包器、格式化器、检查器、类型检查器和测试运行器作为一套经过测试的栈一起提供。Nub 则把这些留给你安装为 `devDependencies` 的工具和框架。

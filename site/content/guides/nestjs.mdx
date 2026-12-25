@@ -1,0 +1,119 @@
+---
+title: 在 Nub 上运行 NestJS
+description: 无需构建步骤地在 Nub 上运行 NestJS 应用，包括 Nest 依赖的装饰器元数据，以及你需要放弃的 Nest CLI 插件。
+---
+
+NestJS 可以在 Nub 上无编译步骤地运行。把 Nub 指向入口文件，而不是先构建到 `dist/`：
+
+```bash
+nest start            # 之前
+nub src/main.ts       # 之后
+```
+
+Nub 会发出 Nest 的依赖注入在运行时读取的装饰器元数据。基于 esbuild 的运行器不会，因此 Nest 应用在它们下面启动后，会在第一个需要注入依赖的请求上失败。
+
+## 装饰器与元数据
+
+Nest 按类型解析构造函数依赖，读取转译器发出的 `design:paramtypes` 元数据。两个编译器标志控制它，Nub 都从你的 tsconfig 读取：
+
+```jsonc
+// tsconfig.json
+{
+  "compilerOptions": {
+    // ...
+    "experimentalDecorators": true,  // Nest 编写所依据的形式
+    "emitDecoratorMetadata": true    // 供依赖注入使用的 design:paramtypes
+  }
+}
+```
+
+`nest new` 生成的 tsconfig 同时设置了这两个。没有 `emitDecoratorMetadata`，被注入的参数会是 `undefined`，失败会在第一个访问它的请求上暴露。没有 `experimentalDecorators`，Nub 会拒绝该文件：
+
+```console
+Error: Nub: Stage 3 decorators are not supported by the transpiler yet.
+This is an upstream limitation in oxc (oxc-project/oxc#9170).
+  in src/main.ts
+
+Workarounds:
+  1. Set "decorators": "legacy" in nub.jsonc, or set
+     "experimentalDecorators": true in tsconfig.json
+     (the shape NestJS / TypeORM / class-validator are written against).
+```
+
+元数据在运行时还需要 `reflect-metadata`，Nest 已经替你导入了它。
+
+## 替换 Nest CLI
+
+| Nest CLI | Nub |
+| --- | --- |
+| `nest start` | `nub src/main.ts` |
+| `nest start --watch` | `nub watch src/main.ts` |
+| `nest build` | 运行应用不需要 |
+
+监听模式会在入口文件的导入图中任何文件变更时重启，无需维护 glob 列表：
+
+```console
+$ nub watch src/main.ts
+Change detected in 'src/main.ts'
+Restarting 'src/main.ts'
+```
+
+Nest 生成的 tsconfig 使用 `nodenext` 解析，因此相对导入以 `.js` 结尾，而磁盘上的文件是 `.ts`。Nub 会把 `.js` 说明符解析到 `.ts` 文件。
+
+## Nest CLI 插件
+
+Nest CLI 插件是你唯一放弃的能力。Swagger 和 GraphQL 插件是声明在 `nest-cli.json` 中的编译期转换：
+
+```jsonc
+// nest-cli.json
+{
+  "compilerOptions": {
+    "plugins": ["@nestjs/swagger"]   // 只在 nest build / start 下运行
+  }
+}
+```
+
+只有 `nest build` 和 `nest start` 会运行它们。没有 Swagger 插件，生成的 OpenAPI schema 会悄悄丢失每个没有用 `@ApiProperty` 手工标注的 DTO 属性。
+
+如果你的项目依赖其中任一插件，请保留 `nest build` 来产出 schema，或者显式标注 DTO。Nest 对它自己的 SWC 构建器给出同样的建议。
+
+## 类型检查
+
+Nub 转译 TypeScript 但不做类型检查，因此有类型错误的文件仍然能运行：
+
+```ts
+// src/bad.ts
+const n: number = "not a number";
+console.log("ran anyway:", n);
+```
+
+```console
+$ nub src/bad.ts
+ran anyway: not a number
+```
+
+Nest CLI 在构建时做了类型检查。没有它之后，请添加显式检查：
+
+```jsonc
+// package.json
+{
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
+```
+
+## 部署
+
+要么保留 `nest build` 并部署编译产物，Nub 只作为开发循环；要么直接部署源码，像本地一样启动：
+
+```jsonc
+// package.json
+{
+  "scripts": {
+    "start": "nub src/main.ts"
+  }
+}
+```
+
+Turborepo monorepo 中的 Nest 应用，参见[在 Turborepo 中使用 Nub](/guides/turborepo)。

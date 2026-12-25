@@ -61,8 +61,11 @@ curl -fsSL https://nubjs.com/install.sh | bash
 # Windows (PowerShell)
 irm https://nubjs.com/install.ps1 | iex
 
+# Windows (winget)
+winget install Nub.Nub
+
 # Homebrew (macOS / Linux)
-brew install nubjs/tap/nub
+brew install nub
 
 # Nix (flakes)
 nix run github:nubjs/nub
@@ -71,8 +74,15 @@ nix run github:nubjs/nub
 mise use -g nub
 
 # 或通过 npm（pnpm / yarn global add 同样可行）
-npm install -g --ignore-scripts=false @nubjs/nub
+npm install -g @nubjs/nub
 ```
+
+> [!NOTE]
+> 从旧的 `nubjs/tap` 安装切换到核心 formula 前，需要先卸载一次：
+>
+> ```sh
+> brew uninstall nubjs/tap/nub && brew untap nubjs/tap && brew install nub
+> ```
 
 对于 GitHub Actions，请使用 [`nubjs/setup-nub`](https://github.com/nubjs/setup-nub) 替代 `actions/setup-node`。两者一对一兼容。
 
@@ -147,7 +157,6 @@ Hello world!
 | [`navigator.locks`](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) | Node 24.5 以下 polyfill，以上原生 |
 | [`reportError`](https://developer.mozilla.org/en-US/docs/Web/API/Window/reportError) | polyfill |
 | [`vm.Module`](https://nodejs.org/api/vm.html#class-vmmodule) | 解除标志限制 |
-| [`ShadowRealm`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/ShadowRealm) | 解除标志限制 |
 | [`Wasm module imports`](https://nodejs.org/api/esm.html#wasm-modules) | Node 24.5 以下（22.x 线的 22.19）解除标志限制，以上原生 |
 | [`WebSocket`](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket) | Node 20.10 起解除标志限制，Node 22 起原生 |
 | [`EventSource`](https://developer.mozilla.org/en-US/docs/Web/API/EventSource) | Node 20.18 起解除标志限制，以上原生 |
@@ -224,6 +233,18 @@ nubx -y cowsay@1.5.0 "hi"   # 从 registry 获取（通过 -y 自动批准）
 - 🪜 沿解析链查找 —— 成员 `.bin`、然后工作区根、再往上追溯
 
 查看 [完整包运行器文档 👉](https://nubjs.com/docs/nubx)。
+
+## 统一运行器 — `nubr`
+
+把上面的三个运行器收进一个名字：文件、`package.json` 脚本或已安装的 bin，按最具体者优先解析。安装脚本会把它和 `nub` 一起放到 `PATH` 上，[`@nubjs/runner`](https://www.npmjs.com/package/@nubjs/runner) 则为无法安装二进制文件的项目提供同一个命令。
+
+```sh
+nubr app.ts        # 一个文件
+nubr build         # 一个 package.json 脚本
+nubr vitest run    # node_modules/.bin 里已安装的条目
+```
+
+查看 [统一运行器文档 👉](https://nubjs.com/docs/standalone)。
 
 <br/>
 

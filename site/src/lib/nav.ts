@@ -1,4 +1,5 @@
-/* Sidebar navigation for docs and guides.
+/* Sidebar navigation for docs and guides, mirroring the upstream site's page
+   hierarchy with Chinese titles.
 
    Every entry points at a page's href, carries the page title verbatim, and
    command pages get a right-aligned mono chip. Entries whose page is missing or
@@ -30,22 +31,20 @@ export const NAV_GROUPS: NavGroup[] = [
           { title: '装饰器', href: '/docs/runtime/decorators' },
           { title: '模块解析', href: '/docs/runtime/resolution' },
           { title: '环境变量文件', href: '/docs/runtime/env' },
+          { title: 'Varlock', href: '/docs/runtime/varlock' },
           { title: '加载器', href: '/docs/runtime/loaders' },
+          { title: '现代 API', href: '/docs/runtime/modern-apis' },
           { title: 'Web Workers', href: '/docs/runtime/workers' },
           { title: 'Web Storage', href: '/docs/runtime/web-storage' },
+          { title: '线程池', href: '/docs/runtime/threadpool' },
+          { title: '调试', href: '/docs/runtime/debugging' },
         ],
       },
       { title: '监听模式', href: '/docs/watch', chip: 'nub watch' },
-      {
-        title: '运行器',
-        href: '/docs/runner',
-        chip: 'nubx',
-        items: [
-          { title: '脚本运行器', href: '/docs/runner/run', chip: 'nub run' },
-          { title: '本地 bin 运行器', href: '/docs/runner/exec', chip: 'nub exec' },
-          { title: '远程二进制运行器', href: '/docs/runner/dlx', chip: 'nub dlx' },
-        ],
-      },
+      { title: '脚本运行器', href: '/docs/run', chip: 'nub run' },
+      { title: 'bin 运行器', href: '/docs/nubx', chip: 'nubx' },
+      { title: '统一运行器', href: '/docs/standalone', chip: 'nubr' },
+      { title: '创建 Nub 项目', href: '/docs/init' },
       {
         title: '包管理器',
         href: '/docs/install',
@@ -55,7 +54,7 @@ export const NAV_GROUPS: NavGroup[] = [
           { title: 'npm', href: '/docs/install/npm' },
           { title: 'Bun', href: '/docs/install/bun' },
           { title: 'Yarn', href: '/docs/install/yarn' },
-          { title: '虚拟存储', href: '/docs/install/virtual-store' },
+          { title: '存储与布局', href: '/docs/install/virtual-store' },
         ],
       },
       { title: 'Node 管理器', href: '/docs/node', chip: 'nub node' },
@@ -63,12 +62,25 @@ export const NAV_GROUPS: NavGroup[] = [
         title: '包元管理器',
         href: '/docs/pm',
         chip: 'nub pm',
-        items: [{ title: '包管理器垫片', href: '/docs/pm-shim' }],
+        items: [{ title: 'Corepack 风格垫片', href: '/docs/pm/pm-shim' }],
+      },
+      { title: '配置参考', href: '/docs/config', chip: 'nub.jsonc' },
+      {
+        title: '部署',
+        href: '/docs/deployment',
+        items: [
+          { title: 'GitHub Action', href: '/docs/deployment/github-action' },
+          { title: 'Docker', href: '/docs/deployment/docker' },
+          { title: 'Vercel', href: '/docs/deployment/vercel' },
+          { title: 'Cloudflare', href: '/docs/deployment/cloudflare' },
+          { title: 'Railway', href: '/docs/deployment/railway' },
+          { title: 'Render', href: '/docs/deployment/render' },
+          { title: 'AWS Lambda', href: '/docs/deployment/aws-lambda' },
+          { title: 'Google Cloud Run', href: '/docs/deployment/google-cloud-run' },
+        ],
       },
       { title: '插件', href: '/docs/plugins' },
       { title: '常见问题', href: '/docs/faq' },
-      { title: 'GitHub Action', href: '/docs/setup-nub' },
-      { title: 'Docker', href: '/docs/docker' },
     ],
   },
   {
@@ -76,21 +88,23 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { title: '指南', href: '/guides' },
       { title: '从 Bun 迁移到 Nub', href: '/guides/bun-to-nub' },
+      { title: '在 Nub 上运行 NestJS', href: '/guides/nestjs' },
       { title: '在 Turborepo 中使用 Nub', href: '/guides/turborepo' },
+      { title: 'Nub 与 Vite+ 对比', href: '/guides/vite-plus' },
     ],
   },
 ]
 
 export const EYEBROW_BY_URL: Record<string, string> = {
   '/docs/runtime': 'nub <file>',
-  '/docs/runner': 'nubx',
-  '/docs/runner/run': 'nub run',
-  '/docs/runner/exec': 'nub exec',
-  '/docs/runner/dlx': 'nub dlx',
+  '/docs/run': 'nub run',
+  '/docs/nubx': 'nubx',
   '/docs/install': 'nub install',
   '/docs/node': 'nub node',
   '/docs/pm': 'nub pm',
   '/docs/watch': 'nub watch',
+  '/docs/standalone': 'nubr',
+  '/docs/config': 'nub.jsonc',
 }
 
 export function filterNavGroups(publishedUrls: ReadonlySet<string>): NavGroup[] {
@@ -127,10 +141,7 @@ export function neighbors(url: string, groups: NavGroup[]): { prev?: NavItem; ne
   return { prev: flat[index - 1], next: flat[index + 1] }
 }
 
-export function parentSectionFor(
-  url: string,
-  groups: NavGroup[],
-): NavItem | undefined {
+export function parentSectionFor(url: string, groups: NavGroup[]): NavItem | undefined {
   for (const group of groups) {
     for (const item of group.items) {
       if (item.items?.some((sub) => sub.href === url)) return item

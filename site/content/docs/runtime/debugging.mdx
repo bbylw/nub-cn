@@ -1,0 +1,55 @@
+---
+title: 调试
+description: 把 VS Code 调试器附加到通过 Nub 运行的程序，在增强开启时断点和单步调试都能正常工作。
+---
+
+VS Code 的 Node 调试器用它自己的 `node` 启动程序，从而绕过 Nub。请把它指向 `nub` 二进制文件。
+
+```json title=".vscode/launch.json"
+{
+  "type": "node",
+  "request": "launch",
+  "name": "Debug (nub)",
+  "runtimeExecutable": "nub",
+  "program": "${workspaceFolder}/src/index.ts",
+  "skipFiles": ["<node_internals>/**"]
+}
+```
+
+设置断点并运行该配置。VS Code 会在文件之前传入 `--inspect-brk`，Nub 把它转发给 Node，调试器随之附加。
+
+<Callout title="如果 VS Code 找不到 nub">
+VS Code 按它自己的 `PATH` 解析 `runtimeExecutable`。把该字段设为 `which nub` 打印的绝对路径，例如 `~/.nub/bin/nub`。
+</Callout>
+
+## 程序参数
+
+通过 `args` 传入程序参数。它们会出现在 `process.argv` 上，与在命令行里跟在文件之后一致。
+
+```json title=".vscode/launch.json"
+{
+  "runtimeExecutable": "nub",
+  "program": "${workspaceFolder}/src/build.ts",
+  "args": ["--out", "./dist", "--verbose"]
+}
+```
+
+<Callout>
+阅读 code.visualstudio.com 上启动配置的[完整文档](https://code.visualstudio.com/docs/nodejs/nodejs-debugging)。
+</Callout>
+
+## TypeScript
+
+`.ts` 文件中的断点会借助 Nub 生成的内联 [source map](/docs/runtime/typescript#source-map) 解析到源码行。
+
+## 关闭增强运行
+
+要在原生 Node 上、以项目固定的版本调试，通过 `runtimeArgs` 加上 `--node`。
+
+```json title=".vscode/launch.json"
+{
+  "runtimeExecutable": "nub",
+  "runtimeArgs": ["--node"],
+  "program": "${workspaceFolder}/src/index.ts"
+}
+```

@@ -1,0 +1,615 @@
+---
+title: 现代 API
+description: Nub 在受支持的各个 Node 版本上提供的 JavaScript、Web 平台和 Node.js API 参考。
+---
+
+Nub 会补齐你的 Node 版本所缺少的现代 JavaScript、Web 平台和 Node API。每个条目都会给出该 API 原生可用的 Node 版本，以及 Nub 的提供方式。
+
+<TypesSetup>
+Nub 的类型包声明了 TypeScript 自带库尚未包含的提案 API，以及 `Temporal`、浏览器风格的 `Worker` 全局变量、`reportError` 和 `node:util` 的限流辅助函数。其他标准 API 使用 TypeScript 内置库和 `@types/node`。
+</TypesSetup>
+
+## JavaScript API
+
+这些是 ECMAScript 的全局变量和方法。每个条目给出原生包含它的 Node 版本，以及在更低版本上 Nub 的提供方式。
+
+### `Temporal`
+
+[`Temporal`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal) 命名空间为时刻、日历日期、时长和时区提供不可变类型。Node 26+ 原生支持；在更早的 Node 上，代码首次读取 `Temporal` 时 Nub 会加载 `@js-temporal/polyfill`。
+
+```ts
+const deployed = Temporal.Instant.from("2026-08-07T16:30:00Z");
+const local = deployed.toZonedDateTimeISO("America/Los_Angeles");
+console.log(local.add({ days: 1 }).toString());
+
+// 现有的 Date 也可以转换
+const fromDate = new Date("2026-08-07T16:30:00Z").toTemporalInstant();
+console.log(fromDate.equals(deployed)); // true
+```
+
+### `Promise.allKeyed()`
+
+键控组合子接受一个由 promise 组成的对象，并解析为一个结果对象。目前没有任何 Node 发行版包含 [await-dictionary 提案](https://github.com/tc39/proposal-await-dictionary)，由 Nub 提供 polyfill。
+
+```ts
+// 在第一次拒绝时拒绝，类似 Promise.all
+const { account, invoices } = await Promise.allKeyed({
+  account: getAccount(accountId),
+  invoices: listInvoices(accountId),
+});
+
+// 记录每个结果，类似 Promise.allSettled
+const outcomes = await Promise.allSettledKeyed({
+  profile: getProfile(account.id),
+  avatar: getAvatar(account.id),
+});
+```
+
+### `Promise.withResolvers()`
+
+[`Promise.withResolvers()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/withResolvers) 方法创建一个 promise 及其 resolve 和 reject 函数。Node 22+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+const { promise, resolve } = Promise.withResolvers<string>();
+queueMicrotask(() => resolve("ready"));
+console.log(await promise); // "ready"
+```
+
+### `Promise.try()`
+
+[`Promise.try()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/try) 方法调用一个函数，并将其返回值或抛出的错误转换为 promise。Node 23+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+// 同步抛出的错误会变成拒绝
+const config = await Promise.try(() => JSON.parse(source));
+```
+
+### 迭代器辅助方法
+
+[迭代器辅助方法](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Iterator)惰性地转换和消费迭代器，无需先构建数组。Node 22+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+const activeNames = Iterator.from(users)
+  .filter((user) => user.active)
+  .map((user) => user.name)
+  .take(10)
+  .toArray();
+```
+
+提供的辅助方法：
+
+```text
+map  filter  take  drop  flatMap  reduce  toArray
+some  every  find  forEach
+```
+
+### `Iterator.concat()`
+
+[`Iterator.concat()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Iterator/concat) 方法按顺序惰性遍历多个可迭代对象。Node 26+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+const allIds = Iterator.concat(primaryIds, archivedIds).toArray();
+```
+
+### `Iterator.zip()`
+
+[联合迭代方法](https://github.com/tc39/proposal-joint-iteration)让多个可迭代对象同步前进。Node 27 起原生支持；更早的版本由 Nub 提供 polyfill。
+
+```ts
+// 产出 [id, name] 对
+const pairs = Iterator.zip([ids, names]).toArray();
+
+// 产出 { id, name } 行
+for (const row of Iterator.zipKeyed({ id: ids, name: names })) {
+  console.log(row.id, row.name);
+}
+```
+
+### `Iterator.prototype.chunks()`
+
+这些辅助方法用于[批量或滑动窗口处理迭代器](https://github.com/tc39/proposal-iterator-chunking)、[在其中查找某个值](https://github.com/tc39/proposal-iterator-includes)，或[将其拼接为字符串](https://github.com/tc39/proposal-iterator-join)。`includes` 和 `join` 从 Node 27 起原生支持。`chunks` 和 `windows` 尚未在任何 Node 发行版中提供。Nub 会为缺失的那些提供 polyfill。
+
+```ts
+const batches = Iterator.from(records).chunks(100).toArray();
+
+// 重叠的窗口：[1, 2, 3]、[2, 3, 4]、...
+const triples = Iterator.from(values).windows(3).toArray();
+
+// [[1, 2]]，一个不足长度的窗口
+Iterator.from([1, 2]).windows(3, "allow-partial").toArray();
+
+const hasDraft = Iterator.from(statuses).includes("draft");
+const label = Iterator.from(tags).join(", ");
+```
+
+### `Set.prototype.union()`
+
+[Set 方法](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set)用于组合和比较集合。Node 22+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+const visible = owned.union(shared).difference(hidden);
+
+if (required.isSubsetOf(visible) && blocked.isDisjointFrom(visible)) {
+  render(visible);
+}
+```
+
+完整的系列：
+
+```text
+union  intersection  difference  symmetricDifference
+isSubsetOf  isSupersetOf  isDisjointFrom
+```
+
+### `Map.prototype.getOrInsert()`
+
+[插入方法](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/getOrInsert)返回键对应的值，若键不存在则先插入一个。Node 26+ 原生支持；更低版本由 Nub 在 `Map` 和 `WeakMap` 上提供 polyfill。
+
+```ts
+const counts = new Map<string, number>();
+counts.getOrInsert(word, 0);
+
+// 回调仅在键缺失时运行
+const result = cache.getOrInsertComputed(key, () => calculate(key));
+```
+
+### `Object.groupBy()`
+
+[分组方法](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/groupBy)按回调返回的键对可迭代对象分组。Node 21+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+const byStatus = Object.groupBy(tasks, (task) => task.status);
+const byOwner = Map.groupBy(tasks, (task) => task.owner);
+```
+
+### `Array.prototype.toSorted()`
+
+[复制方法](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/toSorted)返回更新后的副本，并保持原数组不变。Node 20+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+const ranked = scores.toSorted((a, b) => b - a);
+const reversed = values.toReversed();
+const corrected = values.with(2, replacement);
+
+// 仅限数组；类型化数组没有 toSpliced
+const withoutFirst = values.toSpliced(0, 1);
+```
+
+### `String.prototype.isWellFormed()`
+
+这些方法[检测或替换孤立的 UTF-16 代理项](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/isWellFormed)。Node 20+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+if (!input.isWellFormed()) {
+  input = input.toWellFormed(); // 孤立代理项变为 U+FFFD
+}
+```
+
+### `ArrayBuffer.prototype.transfer()`
+
+[转移方法](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/ArrayBuffer/transfer)把缓冲区的字节移入新的 `ArrayBuffer` 并使原对象分离。Node 21+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+const source = new ArrayBuffer(1024);
+const resized = source.transfer(2048);
+
+console.log(source.detached); // true
+console.log(resized.byteLength); // 2048
+```
+
+### `Array.fromAsync()`
+
+[`Array.fromAsync()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/fromAsync) 方法把异步可迭代对象收集为数组。Node 22+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+// 可选的映射函数在每个值到达时运行
+const rows = await Array.fromAsync(stream, (row) => normalize(row));
+```
+
+### `URL.parse()`
+
+[`URL.parse()`](https://developer.mozilla.org/en-US/docs/Web/API/URL/parse_static) 方法在 `URL` 构造函数会抛错的地方返回 `null`。Node 20.18–20.x 和 22.1+ 原生支持；其他版本由 Nub 提供 polyfill。
+
+```ts
+const callback = URL.parse(value, "https://example.com");
+if (callback) console.log(callback.pathname);
+```
+
+### `RegExp.escape()`
+
+[`RegExp.escape()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/escape) 方法为字符串加引号，以便在正则表达式中按字面使用。Node 24+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+const exactName = new RegExp(`^${RegExp.escape(name)}$`, "u");
+```
+
+### `Error.isError()`
+
+[`Error.isError()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/isError) 方法在不信任其原型的情况下识别真正的 Error 对象。Node 24+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+try {
+  await runTask();
+} catch (error) {
+  if (Error.isError(error)) console.error(error.message);
+}
+```
+
+<Callout type="warn" title="旧版 Node 上的跨 realm 错误">
+在 Node 23 及以下，polyfill 无法识别在另一个 realm 中创建的 Error，例如 `node:vm` 上下文。
+</Callout>
+
+### `Float16Array`
+
+[半精度浮点 API](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Float16Array)存储并舍入 IEEE 754 binary16 值。Node 24+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+const samples = new Float16Array([0.1, 0.2, 0.3]);
+const rounded = Math.f16round(1 / 3);
+
+const view = new DataView(new ArrayBuffer(2));
+view.setFloat16(0, rounded);
+console.log(view.getFloat16(0));
+```
+
+<Callout type="warn" title="旧版 Node 上的 ArrayBuffer 视图">
+在 Node 23 及以下，`ArrayBuffer.isView()` 对 polyfill 的 `Float16Array` 返回 `false`。
+</Callout>
+
+### `Uint8Array.prototype.toBase64()`
+
+[编码方法](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Uint8Array/toBase64)在 base64、base64url 和 hex 之间转换字节。Node 25+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+const bytes = new TextEncoder().encode("hello");
+const encoded = bytes.toBase64({ alphabet: "base64url" });
+const decoded = Uint8Array.fromBase64(encoded, { alphabet: "base64url" });
+console.log(decoded.toHex()); // "68656c6c6f"
+
+// 解码到现有数组；报告读取和写入的字节数
+const { read, written } = target.setFromHex("cafe");
+```
+
+完整的系列：
+
+```text
+toBase64  fromBase64  setFromBase64  toHex  fromHex  setFromHex
+```
+
+### `DisposableStack`
+
+[`DisposableStack`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DisposableStack) 收集清理回调并按相反顺序释放它们。Node 24+ 原生支持；更低版本由 Nub 为 `DisposableStack`、`AsyncDisposableStack` 和 `SuppressedError` 提供 polyfill。
+
+```ts
+const stack = new DisposableStack();
+stack.defer(() => releaseLock());
+stack.adopt(openHandle(), (handle) => handle.close());
+
+try {
+  await work();
+} finally {
+  stack.dispose(); // 先运行 close()，再运行 releaseLock()
+}
+```
+
+### `Intl.Locale.prototype.variants`
+
+[`variants`](https://tc39.es/ecma402/#sec-get-intl.locale.prototype.variants) getter 返回该 locale 的规范变体子标签，以连字符分隔；没有时返回 `undefined`。构造函数接受对应的 `variants` 选项。Node 27 起原生支持；更早的版本由 Nub 为两者提供 polyfill。
+
+```ts
+new Intl.Locale("sl-rozaj-biske").variants; // "biske-rozaj"
+new Intl.Locale("en-US").variants; // undefined
+new Intl.Locale("sl", { variants: "rozaj" }).toString(); // "sl-rozaj"
+```
+
+### `Math.sumPrecise()`
+
+[`Math.sumPrecise()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Math/sumPrecise) 方法在求和时不受加法顺序导致的舍入误差和溢出影响。Node 27 起原生支持；更早的版本由 Nub 提供 polyfill。
+
+```ts
+Math.sumPrecise([1, 1e100, 1, -1e100]); // 2
+```
+
+### `JSON.parse()`
+
+第二个参数为选项对象时，可控制 `JSON.parse()` 创建的对象。`freeze` 选项会深度冻结结果中的每个对象和数组；`preferNullPrototype` 让每个对象拥有 `null` 原型，默认取 `freeze` 的值。两者都必须是布尔值。[选项提案](https://github.com/tc39/proposal-json-parseimmutable)处于 Stage 2.7。目前没有任何 Node 发行版包含它；由 Nub 提供 polyfill。
+
+```ts
+const config = JSON.parse(text, { freeze: true });
+Object.isFrozen(config.servers[0]); // true
+Object.getPrototypeOf(config); // null
+
+// 冻结，对象保留 Object.prototype
+JSON.parse(text, { freeze: true, preferNullPrototype: false });
+// 可变，对象拥有 null 原型
+JSON.parse(text, { preferNullPrototype: true });
+```
+
+### `Symbol.metadata`
+
+装饰器使用 [`Symbol.metadata`](https://github.com/tc39/proposal-decorator-metadata) 作为类元数据的键。目前没有任何 Node 发行版包含它；由 Nub 提供 polyfill。
+
+```ts
+const metadata = Example[Symbol.metadata];
+```
+
+### `Atomics.pause()`
+
+[`Atomics.pause()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Atomics/pause) 方法在短暂的自旋等待循环中向 CPU 发出提示。Node 24+ 原生支持；更低版本上，Nub 的 polyfill 只校验其参数，不做其他事。
+
+```ts
+while (Atomics.load(state, 0) === 0) {
+  Atomics.pause();
+}
+```
+
+## Web API
+
+这些是浏览器平台的全局变量，例如 `URLPattern`、`WebSocket` 和 `localStorage`。
+
+### `URLPattern`
+
+[`URLPattern`](https://developer.mozilla.org/en-US/docs/Web/API/URLPattern) 匹配 URL 组件并捕获命名分组。Node 24+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+const route = new URLPattern({ pathname: "/users/:id" });
+const match = route.exec("https://example.com/users/42");
+console.log(match?.pathname.groups.id); // "42"
+```
+
+### `File`
+
+[`File`](https://developer.mozilla.org/en-US/docs/Web/API/File) 是带名称、媒体类型和修改时间的 Blob。Node 20+ 原生支持；Nub 在 Node 18 和 19 上提供 polyfill。
+
+```ts
+const file = new File([JSON.stringify(payload)], "payload.json", {
+  type: "application/json",
+});
+```
+
+### `navigator`
+
+全局 [`navigator`](https://developer.mozilla.org/en-US/docs/Web/API/Navigator) 报告运行时信息，例如 `hardwareConcurrency` 和 `userAgent`。Node 21+ 原生支持；更低版本由 Nub 添加。
+
+```ts
+const workers = Math.max(1, navigator.hardwareConcurrency - 1);
+console.log(navigator.userAgent, workers);
+```
+
+### `navigator.locks`
+
+[Web Locks API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API)在进程内串行化对命名资源的异步访问。Node 24.5+ 原生支持；更低版本由 Nub 提供 polyfill。
+
+```ts
+await navigator.locks.request("database-migration", async () => {
+  await migrate(); // 一次只有一个持有者
+});
+```
+
+### `Worker`
+
+Nub 添加了一个由 `node:worker_threads` 支持的浏览器风格 [`Worker`](https://developer.mozilla.org/en-US/docs/Web/API/Worker) 全局变量，并支持 TypeScript 入口文件。当通过 `--experimental-web-worker` 启用 Node 原生 Web Worker 时（Node 26.9+），Nub 会保留它及其 worker 作用域不变，[TypeScript 入口文件则交给 Node 的类型剥离](/docs/runtime/workers)。Nub 不会自动启用该标志。
+
+```ts
+const worker = new Worker(new URL("./worker.ts", import.meta.url), {
+  name: "thumbnailer",
+});
+
+worker.onmessage = ({ data }) => console.log(data);
+worker.postMessage({ source: "photo.jpg" });
+```
+
+关于生命周期事件、选项和与 Node 的互操作，参见 [Web Workers](/docs/runtime/workers)。
+
+### `localStorage`
+
+[存储全局变量](https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API)是 Node 内置的同步键值存储。Node 22.4+ 可用；在 Node 25 之前 Nub 会传递该实验性标志，并且仍然需要指定存储文件。
+
+```ts
+localStorage.setItem("theme", "dark");
+const theme = localStorage.getItem("theme");
+
+sessionStorage.setItem("request-id", crypto.randomUUID());
+```
+
+关于存储文件和适用范围，参见 [Web Storage](/docs/runtime/web-storage)。
+
+### `reportError()`
+
+[`reportError()`](https://developer.mozilla.org/en-US/docs/Web/API/Window/reportError) 函数把错误发送到未捕获错误的路径而不抛出它。目前没有任何 Node 发行版包含它；由 Nub 提供 polyfill。
+
+```ts
+backgroundTask().catch((error) => {
+  reportError(error);
+});
+```
+
+### `WebSocket`
+
+[`WebSocket`](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket) 全局变量打开客户端连接。Node 22+ 原生支持；Nub 在 20.10–21.x 上传递 Node 的实验性标志。
+
+```ts
+const socket = new WebSocket("wss://example.com/events");
+socket.addEventListener("message", ({ data }) => console.log(data));
+```
+
+### `EventSource`
+
+[`EventSource`](https://developer.mozilla.org/en-US/docs/Web/API/EventSource) 消费服务器发送事件流。在 Node 20.18–20.x 和 22.3+ 上可用，Nub 会在这些版本传递 Node 的实验性标志。
+
+```ts
+const events = new EventSource("https://example.com/events");
+events.addEventListener("update", ({ data }) => console.log(data));
+```
+
+### `MessageEvent.ports`
+
+消息事件以只读的 [`ports`](https://developer.mozilla.org/en-US/docs/Web/API/MessageEvent/ports) 数组暴露传输的端口。Node 从 22.3 起使其只读；Nub 为更早的版本打补丁以保持一致。
+
+```ts
+channel.port1.onmessage = (event) => {
+  const [transferredPort] = event.ports;
+  transferredPort?.postMessage("received");
+};
+```
+
+## Node.js API 与模块加载
+
+这些条目大多用于开启某个 Node 发行版已内置的功能，对于缺少这些功能的 Node，Nub 不做模拟。`node:util` 的限流辅助函数是纯 JavaScript，因此由 Nub 提供 polyfill。
+
+### `util.debounce()` 与 `util.throttle()`
+
+[`util.debounce()`](https://nodejs.org/api/util.html#utildebouncefn-wait-options) 延迟调用直到活动停止，[`util.throttle()`](https://nodejs.org/api/util.html#utilthrottlefn-limit-interval-options) 限制一段时间内的调用次数并将多余调用排队。两者都返回 promise，并提供取消、待处理调用状态和计时器控制。Node 24.22–24.x 和 26.10+ 原生支持；在其他版本上 Nub 为两者提供 polyfill，包括具名 `node:util` 导入和编译产物。
+
+```ts
+import { debounce, throttle } from "node:util";
+
+const save = debounce((value: string) => value, 100);
+const send = throttle((value: string) => value, 2, 1000);
+await Promise.all([save("draft"), send("event")]);
+```
+
+### `vm.Module`
+
+[VM 模块类](https://nodejs.org/api/vm.html#class-vmmodule)在 VM 上下文中编译和链接 ES 模块。没有任何 Node 发行版取消其标志，因此 Nub 总是传递 `--experimental-vm-modules`。
+
+```ts
+import vm from "node:vm";
+
+const module = new vm.SourceTextModule("export const answer = 42");
+await module.link(() => { throw new Error("no imports expected"); });
+await module.evaluate();
+```
+
+### WebAssembly 模块导入
+
+`.wasm` 文件通过 [ESM 加载器](https://nodejs.org/api/esm.html#wasm-modules)导入。Node 22.19–22.x 和 24.5+ 原生支持；在受支持范围的其余版本上 Nub 会传递实验性标志。
+
+```ts
+import { add } from "./math.wasm";
+
+console.log(add(20, 22)); // 42
+```
+
+### `node:sqlite`
+
+Node 内置的 [SQLite 模块](https://nodejs.org/api/sqlite.html)提供无需 npm 依赖的同步数据库访问。Node 22.5+ 可用；在 22.13 和 23.4 之前 Nub 会传递实验性标志。
+
+```ts
+import { DatabaseSync } from "node:sqlite";
+
+const database = new DatabaseSync("app.db");
+const row = database.prepare("SELECT count(*) AS count FROM users").get();
+```
+
+### `AsyncLocalStorage`
+
+Node 24 基于 V8 的上下文帧重建了 [`AsyncLocalStorage`](https://nodejs.org/api/async_context.html#class-asynclocalstorage)，使每次 `await` 携带存储的成本大约减半。Nub 为 Node 22.9–23.x 传递 `--experimental-async-context-frame` 以启用它。
+
+```ts
+import { AsyncLocalStorage } from "node:async_hooks";
+
+const requestId = new AsyncLocalStorage<string>();
+
+// 下面每一跳都会携带存储；现在这种传播更便宜了
+await requestId.run("req-1", async () => {
+  await fetchUser();
+  console.log(requestId.getStore()); // "req-1"
+});
+```
+
+### 原生插件导入
+
+原生 `.node` 插件可直接从 ES 模块导入。在 Node 22.20–22.x 和 23.6+ 上可用，Nub 会在这些版本传递 [`--experimental-addon-modules`](https://nodejs.org/api/cli.html#--experimental-addon-modules)。
+
+```ts
+import addon from "./build/Release/addon.node";
+
+console.log(addon.version());
+```
+
+### 文本导入
+
+`type: "text"` 导入属性将文件作为字符串加载，即 Node 所称的[文本模块](https://nodejs.org/api/esm.html#text-modules)。Nub 在 24.19–24.x 和 26.5+ 上使用 Node 带标志的实现，在 Node 18.20 起的其他版本上使用自己的加载器钩子。
+
+```ts
+import template from "./email.html" with { type: "text" };
+
+console.log(template.length);
+```
+
+### `node:stream/iter`
+
+[流迭代器模块](https://nodejs.org/api/stream_iter.html)提供面向迭代器的流工具。Node 25.9+ 可用，Nub 在这些版本传递 `--experimental-stream-iter`。
+
+```ts
+import { from, text } from "node:stream/iter";
+
+console.log(await text(from("Hello, world!")));
+```
+
+### `node:ffi`
+
+[FFI 模块](https://nodejs.org/api/ffi.html)调用原生共享库中的函数。Node 26.1+ 可用，Nub 在这些版本传递 `--experimental-ffi`；权限标志仍由应用自行决定。
+
+```ts
+import { dlopen } from "node:ffi";
+
+const { lib, functions } = dlopen("./libmath.so", {
+  add_i32: { arguments: ["i32", "i32"], return: "i32" },
+});
+
+console.log(functions.add_i32(20, 22)); // 42
+lib.close();
+```
+
+### `node:vfs`
+
+[VFS 模块](https://nodejs.org/api/vfs.html)暴露 Node 的虚拟文件系统原语。Node 26.4+ 可用，Nub 在这些版本传递 `--experimental-vfs`。
+
+```ts
+import vfs from "node:vfs";
+
+const memory = vfs.create();
+memory.mkdirSync("/data", { recursive: true });
+memory.writeFileSync("/data/message.txt", "hello");
+console.log(memory.readFileSync("/data/message.txt", "utf8"));
+```
+
+### 延迟模块求值
+
+[`import defer`](https://github.com/tc39/proposal-defer-import-eval) 形式会加载模块，但只在首次访问属性时才运行它。Node 26.4+ 可用；Nub 在首次加载使用该语法的模块时开启 V8 的标志。
+
+```ts
+import defer * as analytics from "./analytics.ts";
+
+// analytics.ts 中还没有任何代码运行
+if (consented) {
+  analytics.track("start"); // 模块在此处求值，且仅一次
+}
+```
+
+<Callout type="warn" title="避免动态形式">
+一旦程序使用了静态 `import defer`，之后再调用 `import.defer(specifier)` 会以 V8 致命错误使进程崩溃，而不是抛出 `SyntaxError`。该崩溃是此标志暴露出的 Node 缺陷。请使用静态形式。
+</Callout>
+
+### 模块语法检测
+
+[语法检测](https://nodejs.org/api/packages.html#syntax-detection)会在内容含模块语法的 `.js` 文件上将其作为 ESM 运行。Node 20.19–20.x 和 22.7+ 原生支持；Nub 在 20.10–20.18 和 21.1–22.6 上传递该标志。
+
+```js
+// package.json 没有 "type" 字段；Node 将此文件检测为 ESM
+export const answer = 42;
+```
+
+## Nub 如何提供这些
+
+下面每种机制都由 Node 自身提供，原生实现始终优先。
+
+- **Polyfill** 从 Nub 的预加载中运行，仅在全局变量或方法缺失时才定义它。
+- **延迟全局变量** 将较大的 polyfill（如 `Temporal`）推迟到代码首次读取时再加载。
+- **语义补丁** 修正 API 已存在但尚未符合标准的具体行为。
+- **实验性标志** 开启当前运行的 Node 发行版已内置的 API，按精确版本选择。
+- **加载器钩子** 通过 Node 的模块加载器 API 添加导入格式。
+
+[兼容模式](/docs/runtime#兼容模式)会关闭以上全部功能。

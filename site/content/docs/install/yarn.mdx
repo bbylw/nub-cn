@@ -1,9 +1,9 @@
 ---
 title: Yarn
-description: Yarn 以只读方式支持——Nub 读取 Yarn 锁文件（Classic v1 和 Berry v2+）来安装和运行项目，但从不写入它。将 Yarn 项目视为 Nub 消费而非维护的东西。
+description: Nub 根据锁文件（Classic 或 Berry）安装和运行 Yarn 项目，但从不写入它。
 ---
 
-Yarn 以**只读**方式支持。安装和运行工作；任何会重写 `yarn.lock` 的命令在引擎触碰任何东西之前拒绝：
+Yarn 以只读方式支持。安装和运行可用，任何会重写 `yarn.lock` 的命令都会在触碰任何东西之前拒绝：
 
 ```console
 $ nub add lodash
@@ -12,13 +12,6 @@ Error: nub add: refusing to modify yarn.lock —
   Run it with yarn directly:
     yarn add lodash
 ```
-
-Nub 读取 `yarn.lock` 来安装和运行项目但从写入它。继续使用 `yarn` 处理任何更改依赖图的操作。
-
-两种格式都被读取：
-
-- **Classic** — 没有 `__metadata` 块的 `yarn.lock`（Yarn 1.x）。
-- **Berry** — `__metadata` / `version` 格式（Yarn 2+）。
 
 ## 配置
 
@@ -42,35 +35,33 @@ Nub 读取 `yarn.lock` 来安装和运行项目但从写入它。继续使用 `y
     { feature: <>工作区选择器</>, status: 'partial', note: '无 git-since ([ref]) 选择器。' },
     // ── 配置文件 ──────────────────────────────────────────────────
     { feature: <code>.npmrc</code>, status: 'yes' },
-    { feature: <code>.yarnrc.yml</code>, status: 'partial', note: '不读取：每主机代理、PnP。' },
+    { feature: <code>.yarnrc.yml</code>, status: 'partial', note: '不读取每主机代理和 nodeLinker；PnP 安装被拒绝。' },
     { feature: <code>.yarnrc</code>, status: 'partial', note: '仅注册表和认证键。' },
     // ── 环境变量 ─────────────────────────────────────────────────
     { feature: <><code>npm_config_*</code></>, status: 'yes' },
-    { feature: <><code>YARN_*</code></>, status: 'partial', note: '读取注册表、认证令牌/标识、node-linker、CA 文件、代理和 strict-SSL 环境值；map 形态和 scope 的环境配置不被翻译。' },
+    { feature: <><code>YARN_*</code></>, status: 'partial', note: '读取注册表、认证令牌/标识、CA 文件、代理和 strict-SSL 环境值；map 形态和 scope 的环境配置不被转换。' },
     // ── 锁文件 ─────────────────────────────────────────────────────
     { feature: <><code>yarn.lock</code></>, status: 'partial', note: '只读；写入被拒绝。' },
     // ── 链接 / 安装行为 ────────────────────────────────────────────
-    { feature: <code>nodeLinker</code>, status: 'partial', note: '无 PnP。' },
+    { feature: <code>nodeLinker</code>, status: 'no', note: '在 nub.jsonc 或 .npmrc 中设置布局；pnp 直接被拒绝。' },
     { feature: <code>supportedArchitectures</code>, status: 'yes', note: '过滤声明 os/cpu/libc 的可选/平台依赖。' },
     { feature: <>mTLS 客户端证书/密钥</>, status: 'yes', note: '文件路径（httpsCertFilePath / httpsKeyFilePath）和每主机 networkSettings 形式。' },
     { feature: <code>npmAlwaysAuth</code>, status: 'yes', note: '也将凭据附加到跨源 tarball 请求。' },
   ]}
 />
 
-## 运行 Yarn 项目
+## `yarn.lock`
+
+Nub 读取两种锁文件格式：Classic（Yarn 1.x，无 `__metadata` 块）和 Berry（Yarn 2+，带 `__metadata`）。这些命令可用：
 
 ```bash
-nub install        # 读取 yarn.lock，链接 node_modules，运行生命周期脚本
-nub ci             # 冻结安装：yarn.lock 是法律；漂移是硬错误
+nub install        # 读取 yarn.lock，链接，运行生命周期脚本
+nub ci             # 冻结：与 yarn.lock 的漂移是错误
 nub run <script>   # 运行 package.json 脚本
 nubx <bin>         # 一次性二进制执行
 ```
 
-`package.json` 中的顶层 `resolutions` 被遵守——Nub 按 Yarn 的方式应用它。顶层 `overrides` 是 npm 和 Bun 的固定字段；Yarn 忽略它，Nub 在 Yarn 现任者下也是如此——将固定放在 `resolutions` 中。`packageManager` 字段是告诉 Nub 项目是 Yarn 项目的标志。
-
-## 被拒绝的命令
-
-用 `yarn` 运行这些：
+更改依赖图的命令会被拒绝。用 `yarn` 运行它们：
 
 ```bash
 nub add <pkg>       # → yarn add
@@ -79,38 +70,28 @@ nub update          # → yarn upgrade
 nub dedupe          # → yarn dedupe
 ```
 
-同样的门在会重写而非只读取锁文件的 `install` / `ci` 上触发：声明 Yarn 但尚无 `yarn.lock` 的项目、`nub install --force` / `--no-frozen-lockfile` / `--lockfile-only`，或不再满足 `package.json` 的 `yarn.lock`。用 `yarn install` 处理这些。
+会写入 `yarn.lock` 的 `install` 或 `ci` 也会以同样方式拒绝。在这些情况下运行 `yarn install`：
 
-没有转换*到* `yarn.lock` 的路径。`nub import` 命令产生 `pnpm-lock.yaml`：
+- **尚无 `yarn.lock`** — `packageManager` 或 `devEngines.packageManager` 中声明了 Yarn，或者 `package.json` 旁存在 `.yarnrc.yml`。如果只有 `.yarnrc.yml` 且没有提交的 `yarnPath`，在 `yarn install` 之前运行 `yarn set version stable`，以免 Yarn 默认使用 1.x。改用 `nub pm use nub` 可将项目切换到 Nub。
+- **锁文件过期** — `yarn.lock` 不再满足 `package.json`。
+- **重写标志** — `--force`、`--fix-lockfile`、`--no-frozen-lockfile` 或 `--lockfile-only`。
+
+没有任何东西会转换*到* `yarn.lock`。`nub import` 命令生成 `pnpm-lock.yaml`：
 
 ```console
 $ nub import        # 在 yarn 项目中
 Imported 2 packages from yarn.lock to pnpm-lock.yaml
 ```
 
-<Callout title="nub pm use yarn 是不同的接口">
-`nub pm use yarn` 命令是[元管理器](/docs/pm)命令：它通过 `packageManager` 字段获取并固定*经典*（v1）Yarn 并对齐锁文件，将外来的转换为经典 `yarn.lock`。（它只拒绝无法忠实转换的情况——现有的 Berry `yarn.lock`、二进制 `bun.lockb` 或 `workspace:` 协议图。）该声明和固定流程与本页描述的只读*安装引擎*分开，后者从不重写现有的 `yarn.lock`。
+<Callout title="固定 Yarn 是单独的命令">
+[元管理器](/docs/pm#nub-pm-use)命令 `nub pm use yarn` 会在 `packageManager` 中固定 Yarn。固定经典 Yarn 会将外部锁文件转换为经典 `yarn.lock`，而固定 Berry（`nub pm use yarn@4`）会保留现有的 `yarn.lock` 且不转换任何东西。本页的安装引擎从不重写现有的 `yarn.lock`。
 </Callout>
 
-## 配置文件
+## `.yarnrc.yml`
 
-Nub 读取 `.npmrc` 获取注册表、认证、scope、CA 和代理设置。在 **Yarn 现任者**项目中，Nub 还读取一小部分能干净映射到其现有注册表和 linker 模型的 `.yarnrc.yml` 子集：
+Nub 从 `.yarnrc.yml` 读取注册表、认证、TLS 和代理设置，以及 `packageExtensions`：
 
-- `npmRegistryServer` 成为默认注册表。
-- `npmScopes.<scope>.npmRegistryServer` 成为 scope 注册表。
-- `npmAuthToken` 和 `npmAuthIdent` 在可附加到已知注册表时应用，包括 `npmRegistries` 条目。
-- Scope 级别认证（`npmScopes.<scope>.npmAuthToken` / `npmAuthIdent`）仅在该 scope 有自己唯一的自定义 `npmRegistryServer` 时应用。无自定义注册表的 scope 认证、共享注册表的 scope 认证，或也有 `npmRegistries` 条目的注册表的 scope 认证被跳过而非扩展为注册表范围的凭据。
-- `nodeLinker: node-modules` 映射到 Nub 的提升 linker。
-- `nodeLinker: pnpm` 映射到 Nub 的隔离 linker。
-- `httpsCaFilePath` 成为 CA 文件，`networkSettings.<host>.httpsCaFilePath` 成为每主机 CA。
-- `httpProxy` / `httpsProxy` 设置代理，`enableStrictSsl` 映射到 strict-SSL。
-- `packageExtensions` 以与 pnpm 的相同方式合并，`dependenciesMeta.*.built` 控制哪些包运行构建脚本。
-- `YARN_NPM_REGISTRY_SERVER`、`YARN_NPM_AUTH_TOKEN`、`YARN_NPM_AUTH_IDENT`、`YARN_NODE_LINKER`，以及顶层 CA、代理和 strict-SSL 环境值在 `.yarnrc.yml` 之上为相同子集被识别。当环境接口也提供其所属注册表时，顶层认证环境值附加；scope 和 map 形态的 Yarn 环境配置不被翻译。
-
-与其他地方相同的品牌边界适用：`.yarnrc.yml` 仅在项目实际是 Yarn 拥有时被读取，通过 `packageManager: "yarn@..."` 或 Yarn 锁文件。Nub 身份项目不消费 Yarn 配置。
-
-```yaml
-# .yarnrc.yml — Yarn 现任者项目中支持的子集
+```yaml title=".yarnrc.yml"
 npmRegistryServer: https://registry.internal/
 npmScopes:
   myorg:
@@ -119,49 +100,64 @@ npmScopes:
 npmRegistries:
   "https://npm.myorg.dev":
     npmAuthIdent: "user:pass"
-nodeLinker: node-modules
 ```
 
-Nub 读取全局 `~/.yarnrc.yml` 加上从工作区根目录到当前项目目录的任何项目 `.yarnrc.yml` 文件；更近的项目文件优先。支持是故意窄的。仍忽略：每主机 `networkSettings` 代理（Nub 应用的代理是进程范围的）、约束、插件、补丁文件夹配置和 Yarn 缓存布局。
+- `npmRegistryServer` — 默认注册表；位于 `npmScopes.<scope>` 下时为 scope 注册表
+- `npmAuthToken`、`npmAuthIdent` — 已知注册表的认证，包括 `npmRegistries` 条目；位于 `npmScopes` 下时，仅当该 scope 拥有自己唯一的注册表
+- `httpsCaFilePath` — CA 文件；位于 `networkSettings.<host>` 下时为每主机 CA
+- `httpProxy`、`httpsProxy`、`enableStrictSsl` — 代理和严格 SSL
+- `packageExtensions` — 添加到已解析包的依赖和 peer 元数据
 
-经典 `.yarnrc`（Yarn 1）对其核心注册表和认证字段得到相同的基本处理。其键已是 npmrc 形态，所以 Nub 直接读取它们：
+匹配的 `YARN_*` 环境变量（注册表、认证令牌和标识、CA、代理、严格 SSL）优先于 `.yarnrc.yml`。
 
-```
-# .yarnrc — Yarn 现任者项目中支持的核心字段
+Nub 读取全局 `~/.yarnrc.yml` 以及从工作区根目录到当前目录的项目 `.yarnrc.yml` 文件。更近的文件优先。
+
+<Callout>
+在 yarnpkg.com 上阅读[完整文档](https://yarnpkg.com/configuration/yarnrc)。
+</Callout>
+
+## `.yarnrc`
+
+经典 Yarn 的 `.yarnrc` 会读取其注册表和认证键，这些键已经是 npmrc 形态：
+
+```text title=".yarnrc"
 registry "https://registry.internal/"
 "@myorg:registry" "https://npm.myorg.dev/"
 "//npm.myorg.dev/:_authToken" "<token>"
 ```
 
-发现镜像经典 Yarn：全局 `~/.yarnrc` 加上从文件系统根到当前目录的任何项目 `.yarnrc` 文件，更近的文件优先。只读取默认注册表、scope 注册表和注册表键或顶层认证（`_authToken` / `_auth`）；其他所有经典键——`network-timeout`、`save-prefix`、`yarn-offline-mirror`、`--flag` 参数行等——被忽略。
+发现规则与经典 Yarn 一致：全局 `~/.yarnrc` 加上从文件系统根到当前目录的项目 `.yarnrc` 文件，更近的文件优先。只读取默认注册表、scope 注册表和 `_authToken` / `_auth` 条目。
 
-## Node linker
+## `package.json`
 
-Nub 映射它能表示的 Yarn linker 设置：
+Nub 按 Yarn 的方式应用顶层 `resolutions`。顶层 `overrides` 是 npm 和 Bun 的字段，Yarn 忽略它，所以 Nub 也忽略。将固定放在 `resolutions` 中。
 
-```yaml
-# .yarnrc.yml
-nodeLinker: node-modules  # 提升的 node_modules
-nodeLinker: pnpm          # 隔离符号链接布局
-nodeLinker: pnp           # ❌ 警告；改为安装 node_modules
+`dependenciesMeta.*.built` 字段门控哪些包运行构建脚本。
+
+<Callout>
+在 yarnpkg.com 上阅读[完整文档](https://yarnpkg.com/configuration/manifest#resolutions)。
+</Callout>
+
+## 安装行为
+
+Yarn 的 `nodeLinker`、`nmHoistingLimits`、`nmMode` 和 `YARN_NODE_LINKER` 不会选择 Nub 安装的布局。通过 [`nub.jsonc` 中的 `install.linker`](/docs/config#installlinker)、`.npmrc` 中的 `node-linker`，或用于单条命令的 `--node-linker` 设置布局：
+
+```ini title=".npmrc"
+node-linker=hoisted
 ```
 
-Yarn Berry 在 `nodeLinker` 缺失时默认为 PnP。安装时，Nub 打印一个警告并链接 `node_modules` 树：
+<Callout>
+在 yarnpkg.com 上阅读[完整文档](https://yarnpkg.com/configuration/yarnrc#nodeLinker)。
+</Callout>
 
-```console
-# 捕获：nub 0.1.1，无 nodeLinker 的 Yarn Berry 锁文件
-$ nub install
-nub: this Yarn project uses Plug'n'Play (nodeLinker: pnp or Yarn
-     Berry's default), which nub does not implement — installing a
-     node_modules tree instead. [WARN_NUB_PNP_LINKER_DOWNGRADE]
-nub 0.1.1 · ✓ Already up to date
-```
+Plug'n'Play 被拒绝，因为 Nub 安装 `node_modules` 树。Yarn Berry 在缺少 `nodeLinker` 时默认使用 PnP，所以 `nub install` 和 `nub ci` 都会在写入任何东西之前中止，并报 `ERR_NUB_PNP_UNSUPPORTED`。设置 `nodeLinker: node-modules` 以用 Nub 安装。
 
-**Nub 运行时完全支持 Plug'n'Play。** 如果项目已被 Yarn 以 PnP 模式安装，Nub 可以运行它——`nub <file>`、`nub run` 和 `nubx` 在所有支持的 Node 版本上遵守 `.pnp.cjs`。Nub 不能做的是*产生* PnP 安装。所以 PnP 项目的支持工作流是：用 `yarn` 安装，用 `nub` 运行。参见 [Plug'n'Play 解析](/docs/runtime/resolution#yarn-plugnplay)了解 Nub 如何在运行时解析 PnP 项目。
+已被 Yarn 以 PnP 模式安装的项目仍可在 Nub 下运行：`nub <file>`、`nub run` 和 `nubx` 遵守 `.pnp.cjs`。用 `yarn` 安装，用 `nub` 运行。参见 [Plug'n'Play 解析](/docs/runtime/resolution#yarn-plugnplay)。
 
 ## 差距
 
-几个 Yarn `package.json` 和 `.yarnrc.yml` 字段在 Nub 下仍无效：
-
-- 每主机 `networkSettings` 代理——Nub 应用的代理是进程范围的，不是每注册表主机。
-- `nodeLinker: pnp`——PnP 安装生成不在范围内；Nub 警告并改为链接 `node_modules`。用 Yarn 安装，用 Nub 运行。
+- **不写入锁文件。** 更改依赖图的命令用 `yarn` 运行。
+- **不支持 Plug'n'Play 安装。** 用 Yarn 安装，或设置 `nodeLinker: node-modules`。
+- **每主机的 `networkSettings` 代理**不被读取。Nub 应用的代理是进程范围的。
+- **scope 和 map 形态的 `YARN_*` 变量**不被转换。
+- **其他 `.yarnrc.yml` 和 `.yarnrc` 键** — constraints、插件、补丁文件夹配置、缓存布局、`network-timeout`、`save-prefix` 等 — 被忽略。

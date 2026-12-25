@@ -1,0 +1,135 @@
+---
+title: 创建 Nub 项目
+description: 用一条命令脚手架出一个 TypeScript 项目：清单、tsconfig、入口文件、git 仓库和已安装的开发依赖。
+---
+
+`nub init` 命令脚手架出一个最小 TypeScript 项目，可以立即运行并通过类型检查。它会写入五个文件、初始化 git，并安装 TypeScript 与编辑器需要的类型包。
+
+```console
+$ nub init -y
+created my-app
+├── package.json
+├── tsconfig.json
+├── index.ts
+├── .gitignore
+├── README.md
+└── .git/
+
+devDependencies:
++ @nubjs/types@0.4.13
++ @types/node@26.1.1
++ typescript@7.0.2
+
+Your project is ready!
+Try running `nub index.ts`
+```
+
+脚手架没有运行时依赖，入口文件可直接运行：
+
+```console
+$ nub index.ts
+Hello from Nub
+```
+
+## 生成的文件
+
+清单携带与 [`nub pm pin`](/docs/pm#nub-pm-pin) 写入的相同 `packageManager` 固定和 `devEngines` 范围，以及开发依赖。安装步骤会写入 Nub 的锁文件 `nub.lock`。
+
+```json title="package.json"
+{
+  "name": "my-app",
+  "version": "0.0.1",
+  "type": "module",
+  "packageManager": "nub@0.5.0",
+  "devEngines": {
+    "packageManager": {
+      "name": "nub",
+      "version": "^0.5.0",
+      "onFail": "ignore"
+    }
+  },
+  "scripts": {
+    "start": "nub index.ts"
+  },
+  "devDependencies": {
+    "@nubjs/types": ">=0.4.13 <=0.5.0",
+    "@types/node": "^26",
+    "typescript": "^7"
+  }
+}
+```
+
+`@nubjs/types` 的范围上限是当前运行的 Nub 版本。其下限为 24 小时[冷却窗口](/docs/install#冷却窗口)留出空间，以便选中一个成熟的发行版。
+
+tsconfig 遵循 Node 自身的 TypeScript 语义并加载已安装的类型包。它设置了 `noEmit`，因为 Nub 在运行时转译，安装的 `typescript` 只用于编辑器和类型检查。
+
+```jsonc title="tsconfig.json"
+{
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "target": "es2024",
+    "lib": ["es2024"],
+    "types": ["node", "@nubjs/types"],
+    "strict": true,
+    "noEmit": true
+    // ...
+  }
+}
+```
+
+## 标志
+
+在终端中，`nub init` 会询问项目名、语言以及是否初始化 git。非终端环境以及 `-y` 下采用默认值。
+
+| 标志 | 作用 |
+|---|---|
+| `-y`, `--yes` | 跳过所有提示，采用默认值。 |
+| `--js` | JavaScript 变体：写入 `index.js`，没有 tsconfig，也没有 devDependencies。 |
+| `--name <name>` | 项目名（默认：目录名，经清理）。保留带作用域的名字（`@scope/pkg`）。 |
+| `--no-git` | 跳过 `git init`。 |
+| `--no-install` | 跳过安装步骤。 |
+| `--force` | 覆盖已存在的文件。 |
+
+## 已存在的文件
+
+当任何目标文件已存在时，init 会列出冲突并且什么都不写：
+
+```console
+$ nub init -y
+Error: nub: refusing to overwrite existing files: package.json,
+tsconfig.json, index.ts, .gitignore, README.md
+  (pass --force to overwrite)
+```
+
+传入 `--force` 会覆盖列出的文件。在已有 git 仓库内，init 会跳过 `git init`。
+
+## 模板
+
+框架模板来自 `nub create`。它把名字映射到生态里的 `create-*` 包（`vue` → `create-vue`，`@scope/foo` → `@scope/create-foo`），获取并运行它。模板名之后的所有内容都传给脚手架，而能检测调用方包管理器的脚手架会打印 Nub 命令：
+
+```console
+$ nub create vue my-app --default
+
+└  Done. Now run:
+
+   cd my-app
+   nub install
+   nub run dev
+```
+
+<Callout>
+阅读 pnpm.io 上 `pnpm create` 的[完整文档](https://pnpm.io/cli/create)。
+</Callout>
+
+把模板名传给 `init` 会报错，并指向对应的脚手架：
+
+```console
+$ nub init vite
+Error: nub: `init` does not accept arguments (got "vite")
+  (to scaffold from a template: nubx create-vite)
+```
+
+## 原生 Node
+
+生成的项目同样能在原生 Node 上运行。`devEngines` 策略是 `ignore`，因此没有任何东西强制使用 Nub，唯一的变化是 `node` 启动脚本。原生 Node 在 22.18+ 和 23.6+ 上可以运行 TypeScript 入口；更早的 Node 请用 `--js` 脚手架。

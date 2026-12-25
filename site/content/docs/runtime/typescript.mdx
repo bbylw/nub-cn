@@ -1,24 +1,24 @@
 ---
 title: TypeScript
-description: Nub 如何在原生 Node 上运行完整的 TypeScript 接口——不可擦除语法、资源管理降级和 source map——这些原生 Node 都不做。
+description: Nub 如何在原生 Node 上运行每一项 TypeScript 功能，包括不可擦除语法、资源管理降级和 source map。
 ---
 
-Nub 运行整个 TypeScript 接口，不只是 Node 内置类型剥离接受的 可擦除子集。以 `.ts`、`.tsx`、`.mts` 和 `.cts` 结尾的文件直接执行：Nub 通过 `module.registerHooks()` 加载钩子用其基于 oxc 的转译器转译它们，然后将结果交给 Node。
+Nub 运行每一项 TypeScript 功能，而不只是 Node 内置类型剥离所接受的可擦除子集。以 `.ts`、`.tsx`、`.mts` 和 `.cts` 结尾的文件可直接运行。
 
 ```bash
 nub index.ts
 nub server.tsx
 ```
 
-转译在 Node 看到代码之前发生，所以本页的转换在 Nub 支持的每个 Node 版本（18.19+）上都有效。唯一的例外是 source map；参见下方 [Source map](#source-map)。
+Nub 在 Node 看到每个文件之前先转译它，因此这些功能从最低支持版本 Node 18.19 起就可用。
 
-<Callout title="类型被剥离，不被检查">
-Nub 不做类型检查——类型被剥离以供执行。在编辑器和 CI 中保留 `tsc --noEmit` 进行类型验证。`node_modules` 内的文件也从不被转译；它们完全按包发布的方式加载。
+<Callout title="类型被剥离，不做检查">
+Nub 不做类型检查。请在编辑器和 CI 中保留 `tsc --noEmit` 进行类型验证。
 </Callout>
 
 ## 不可擦除语法
 
-`enum`、`namespace`、参数属性和 `import =` 等语法需要转换，不只是类型移除——Node 的类型剥离拒绝所有这些。Nub 的转译器作为正常流水线的一部分发射运行时形式。
+`enum`、`namespace`、参数属性和 `import =` 等语法需要运行时形式，而不仅仅是移除类型，Node 的类型剥离会拒绝它们。Nub 会发射运行时形式。
 
 ```ts
 enum Color { Red, Green, Blue }
@@ -34,27 +34,11 @@ class User {
 import fs = require("node:fs");
 ```
 
-你通过编写来选择语法；Nub 让它运行。
-
-JSX 和装饰器各有自己的页面：参见 [JSX](/docs/runtime/jsx) 了解 `.jsx` / `.tsx` 运行时和 tsconfig 配置，[装饰器](/docs/runtime/decorators)了解旧版 `experimentalDecorators` 形式和 `emitDecoratorMetadata`。
-
-## 普通 JavaScript
-
-你项目的普通 JavaScript——`.js`、`.mjs` 和 `.cjs`——通过相同的流水线。Nub 的 Node 下限无法原生解析的现代语法以与 `.ts` 文件中完全相同的方式降级，所以相同的源码无论扩展名如何行为一致：`using` / `await using`、`v` 标志（unicode-sets）正则如 `/\p{Letter}/v` 和装饰器都能运行。
-
-```js
-// app.js — 在 Nub 支持的每个 Node 上运行
-using handle = openHandle();
-const letters = /\p{Letter}/v;
-```
-
-没有需要降级内容的文件原封不动交给 Node——逐字节，不重新格式化也不加 source map 尾部——所以不需要转换的普通 `.js` 就是你写的文件。`node_modules` 内的文件从不被转译；它们按包发布的方式加载，在每个层级上。
-
-`.js` 文件中的 JSX 不在范围内——使用 `.jsx`。Nub 将 `.js` 解析为 JavaScript 而非 JSX，所以 `<` 是比较运算符，不是元素。
+JSX 和装饰器各有自己的页面：[JSX](/docs/runtime/jsx) 和[装饰器](/docs/runtime/decorators)。
 
 ## 显式资源管理
 
-显式资源管理——`using` 和 `await using` 声明——在 Nub 的整个 Node 下限上运行。较旧的 Node（Node 22 的 V8）无法原生解析 `using`——它是硬 `SyntaxError`——所以 Nub 的转译器在 Node 看到之前将其降级为基于辅助函数的形式。
+`using` 和 `await using` 声明从 Node 18.19 起即可运行。Node 22 的 V8 无法解析 `using`，因此 Nub 将其降级为基于辅助函数的形式。
 
 ```ts
 class Handle {
@@ -75,11 +59,13 @@ disposed
 after scope
 ```
 
-降级目标为 `es2022`——仍重写 `using` 的最高目标，同时保持 Node 22 已支持的一切（顶层 await、类字段、私有方法）不变。释放辅助函数通过 Nub 内嵌的运行时解析；你不需要安装任何东西。
+<Callout>
+阅读 developer.mozilla.org 上关于 `using` 的[完整文档](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/using)。
+</Callout>
 
 ## Source map
 
-Nub 为每个转译文件生成内联 source map 并注入 `--enable-source-maps`，所以未捕获的错误和 `console.trace()` 打印指向你原始 TypeScript 源码和行号的帧——而非生成的 JS。默认开启；不需要记住标志，且在 `nub --inspect` 下 `.ts` 源码中设置的断点正确落地。
+Nub 为每个转译文件生成内联 source map，并注入 `--enable-source-maps`。堆栈跟踪指向你的 TypeScript 源码，在 `.ts` 文件中设置的断点在 `nub --inspect` 下也能正确命中。
 
 ```console
 $ nub app.ts
@@ -92,6 +78,102 @@ Error: kaboom
     at Object.<anonymous> (/path/to/app.ts:4:1)
 ```
 
-堆栈帧报告 `app.ts:2:8`——你源码中的行，而非转译输出。要关闭它，传递 `--no-enable-source-maps`。
+要关闭它，请传递 `--no-enable-source-maps`。
 
-Source map 在每个支持的 Node 版本上注入，除了 **26.2.x** 补丁带，在该带中 Node 回归使得开启 source map 时无消息的 `assert(false)` 重新抛出为 `TypeError` 而非 `AssertionError`。在 26.2.x 上 Nub 不注入该标志，所以该处的堆栈跟踪不会被重映射。其他所有版本（18.19 到 26.1，以及 26.3+）都获得 source map。
+在 Node 26.0 到 26.7 上，Nub 不注入该标志，因此那里的堆栈跟踪不会被重映射。这些版本上的一个 Node 回归（[nodejs/node#63169](https://github.com/nodejs/node/issues/63169)）会导致开启 source map 时无消息的 `assert(false)` 抛出 `TypeError`；26.8 修复了它。
+
+## 普通 JavaScript
+
+你项目的 `.js`、`.mjs` 和 `.cjs` 文件走同一条流水线。较旧 Node 无法解析的现代语法会像在 `.ts` 文件中一样被降级：`using` 和 `await using`、`v` 标志正则（如 `/\p{Letter}/v`）以及装饰器。
+
+```js title="app.js"
+using handle = openHandle();
+const letters = /\p{Letter}/v;
+```
+
+`node_modules` 内的文件从不被转译。
+
+## CommonJS 输出
+
+在 Node 22.15 及更高版本上，设置 `"module": "commonjs"` 的 tsconfig 会将 `.ts` 和 `.tsx` 文件作为 CommonJS 运行，与 `tsc` 编译它们的方式一致。
+
+```jsonc title="tsconfig.json"
+{
+  "compilerOptions": {
+    "module": "commonjs"
+  }
+}
+```
+
+导入会变成 `require()` 调用，因此 `__dirname` 和 `require` 可与它们一起使用。
+
+```ts title="server.ts"
+import path from "node:path";
+
+const publicDir = path.join(__dirname, "public");
+```
+
+`.cts` 文件始终是 CommonJS，因此无论 Node 版本如何、无需 tsconfig 设置，它的 `import` 和 `export` 都会以此方式编译。
+
+以下文件仍保持为 ES 模块：
+
+- 位于带有 `"type": "module"` 的 package.json 下的文件
+- `.mts` 文件
+- 使用顶层 `await` 或 `import.meta` 的文件
+- `@nubjs/runner/esm` 下的所有文件，它不安装 `require()` 钩子
+- Node 22.15 以下版本上的所有文件
+
+默认导入遵循 `esModuleInterop`，与 `tsc` 相同。当 tsconfig 未设置它时，Nub 使用已安装 TypeScript 的默认值：TypeScript 5 中为关闭，6 起为开启。
+
+动态 `import()` 也遵循 `tsc`：它会在下一轮变成 `require()`，因此会到达与静态导入相同的包副本。对于使用顶层 `await` 或 `import.meta` 的 ES 模块、唯一目标位于 `import` 下的包或 `#` 说明符、URL、带查询或哈希的路径（`./x.mjs?t=1`），以及带导入属性的 `import()`，它是真正的导入。
+
+在 Node 26 之前，被 ES 模块导入、且不含 `import` 或 `export` 的已编译文件会在 Node 的 ES 模块加载器中运行。其中的 `import()` 是真正的导入，而 CommonJS 模块仍会像 `tsc` 输出中那样返回。
+
+有些行为与 `tsc` 输出一致，而与 ES 模块不同：
+
+- 包的 `exports` 和 `imports` 使用 `require` 条件解析，而不是 `import`。
+- 对设置了 `__esModule` 但未导出 `default` 的模块，默认导入为 `undefined`。
+- JSON 导入不需要 `with { type: "json" }`。
+- 静态导入使用顶层 `await` 的文件会抛出 `ERR_REQUIRE_ASYNC_MODULE`，因为 `require()` 无法等待它。
+- 对图中更深层使用顶层 `await` 的 ES 模块执行 `import()` 会抛出 `ERR_REQUIRE_ASYNC_MODULE`。请移除 `await`，或将 `"module"` 设为 `"nodenext"`。
+- ES 模块与已编译文件之间的导入循环会抛出 `ERR_REQUIRE_CYCLE_MODULE`。
+- 导入已编译文件的 ES 模块获得的是该文件运行结束时的导出，而不是实时绑定。
+- 导入带 `export =` 的文件的 ES 模块只获得其 `default`。
+- 已编译文件导出上的 `__esModule` 标记不可枚举。
+- 在其所在行执行之前使用导入会抛出错误，因为每个 `require()` 都在其导入所在位置运行。
+- 名为 `require`、`module`、`exports`、`__filename` 或 `__dirname` 的顶层声明是语法错误。
+- 通过导入或导出的 `const` 进行调用的堆栈帧指向调用的括号位置。
+- 用 `module.register()` 注册的钩子看不到静态导入或 `import()` 调用，与任何 `require()` 一样。来自 `module.registerHooks()` 的钩子可以。
+
+当差异与 `require()` 无关时，Nub 遵循 ES 模块：
+
+- 顶层 `this` 是 `undefined`。
+- 当 `for…of` 或 `for…in` 的头部或后续 `var` 声明为其赋值时，导出会更新。
+- 赋给导出绑定的匿名函数或类会采用该绑定的名称，匿名默认导出的名称为 `default`。
+
+## 选择 tsconfig
+
+Nub 读取最近的 `tsconfig.json` 用于[模块解析](/docs/runtime/resolution)和转换默认值。要让运行时读取不同的文件，请在 [nub.jsonc](/docs/config#tsconfig) 中指定它。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "tsconfig": "./tsconfig.runtime.json"  // 读取此文件而不是 ./tsconfig.json
+}
+```
+
+JSX 和装饰器选项也可以直接在 [nub.jsonc](/docs/config#jsx) 中设置。
+
+不运行项目文件的命令（如 `nub install` 和 `nubx`）在 `tsconfig.json` 扩展了未安装的包时仍会继续。运行文件时，如果最近的 tsconfig 无法完整读取，则会停止：
+
+```console
+$ nub main.ts
+Nub: /app/tsconfig.json: File './base.json' not found.
+Error: the project's tsconfig.json could not be read in full (see above).
+Fix the config, or use --node to run without Nub's TypeScript features,
+path aliases included.
+```
+
+<Callout>
+阅读 typescriptlang.org 上关于 `tsconfig.json` 的[完整文档](https://www.typescriptlang.org/tsconfig/)。
+</Callout>

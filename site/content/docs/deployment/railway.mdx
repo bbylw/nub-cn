@@ -1,0 +1,80 @@
+---
+title: Railway
+description: 从 Dockerfile 部署 Nub Web 服务。Railway 构建官方 Nub 镜像、提供 PORT，并创建公网域名。
+---
+
+Railway 会[检测根目录的 `Dockerfile`](https://docs.railway.com/builds/dockerfiles) 并构建它，而不是选择语言构建包。官方 Nub 镜像在构建阶段与服务阶段使用相同的 Node 和 Nub。
+
+## Dockerfile
+
+```dockerfile title="Dockerfile"
+FROM ghcr.io/nubjs/nub:{{NUB_VERSION}}
+
+COPY --chown=node:node package.json package-lock.json ./
+RUN nub ci
+
+COPY --chown=node:node . .
+CMD ["nub", "run", "start"]
+```
+
+把 `package-lock.json` 换成项目已有的锁文件。
+
+## HTTP 端点
+
+Railway 提供 `PORT`。启动脚本的服务器必须在该端口上监听 `0.0.0.0`，因为监听 localhost 的服务器无法从 Railway 的代理访问：
+
+```ts title="server.ts"
+import { createServer } from "node:http";
+
+const port = Number(process.env.PORT || 8080);
+
+createServer((request, response) => {
+  response.writeHead(200, { "content-type": "application/json" });
+  response.end(JSON.stringify({ alive: true, runtime: "nub-on-node" }));
+}).listen(port, "0.0.0.0");
+```
+
+## 部署
+
+从控制台或使用 Railway CLI 部署。两者都会构建仓库根目录的 `Dockerfile`。
+
+### 控制台
+
+1. 从 GitHub 仓库创建项目。
+2. 选择服务并确认构建日志包含 `Using detected Dockerfile!`。
+3. 打开 **Settings → Networking** 并选择 **Generate Domain**。
+
+Railway 会在每次推送到所连分支时重新部署。服务在生成域名之前没有公网域名。
+
+### CLI
+
+安装并认证 [Railway CLI](https://docs.railway.com/cli)，然后上传本地源码：
+
+```bash
+railway login
+railway init --name nub-app
+railway add --service nub-app
+railway up --service nub-app --ci
+DOMAIN=$(railway domain --service nub-app --json \
+  | jq -r '.domain // .domains[0]')
+curl --fail "$DOMAIN/alive"
+# {"alive":true,"runtime":"nub-on-node"}
+```
+
+服务没有域名时，`railway domain` 命令会创建一个免费的 `*.up.railway.app` 域名并打印 URL。
+
+## 健康检查
+
+在服务设置中添加健康检查路径，例如 `/alive`。
+
+<Callout>
+阅读 docs.railway.com 上健康检查的[完整文档](https://docs.railway.com/deployments/healthchecks)。
+</Callout>
+
+## 预构建镜像
+
+Railway 可以运行 [GitHub Actions](/docs/deployment#github-actions-与镜像仓库) 发布的应用程序镜像。把服务指向该镜像而不是仓库，就能在 CI 中构建一次，而不是在 Railway 上再构建一次。
+
+<Callout>
+阅读 docs.railway.com 上部署公共 Docker 镜像的[完整文档](https://docs.railway.com/services#deploying-a-public-docker-image)。
+</Callout>

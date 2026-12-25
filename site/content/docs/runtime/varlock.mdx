@@ -1,0 +1,76 @@
+---
+title: Varlock
+description: 原生支持 Varlock：携带 env-spec schema 的项目会关闭 Nub 自己的环境变量加载，转交给 Varlock，使用项目或 PATH 提供的那个 Varlock。
+---
+
+Nub 原生支持 [Varlock](https://varlock.dev)，一个按声明式 schema 文件 `.env.schema` 加载并校验环境变量的工具。
+
+```env-spec title=".env.schema"
+# @defaultSensitive=false
+# @generateTypes(lang="ts", path="env.d.ts")
+# ---
+
+# @required @type=port
+PORT=3000
+
+# @required @type=enum(development, staging, production)
+APP_ENV=development
+
+# @required @sensitive @type=url
+DATABASE_URL=
+```
+
+当 Nub 发现 `.env.schema` 时，它会关闭自己的[环境变量加载](/docs/runtime/env)，并把它运行的每个文件和脚本的环境变量交给 Varlock。
+
+```sh
+nub index.ts
+nub run dev
+```
+
+你自己写的 Varlock 调用会按原样运行。直接调用 Varlock 的脚本保留自己的标志，Nub 不会在它前面再加一次 Varlock 运行。
+
+```json title="package.json"
+{
+  "scripts": {
+    "build": "varlock run --path ./config -- node build.js"
+  }
+}
+```
+
+Nub 先在你运行的包中查找 schema，然后向上走到工作区根目录。最近的那个胜出，因此自带 schema 的包保留它自己的。
+
+依赖 [dotenv-extended](https://www.npmjs.com/package/dotenv-extended) 的项目（它把 `.env.schema` 这个名字用于自己的格式）保持 Nub 自己的环境变量加载。
+
+## 安装 Varlock
+
+Nub 使用你机器上已有的 Varlock，先检查项目再检查 `PATH`。两者都找不到时，启动你代码的命令会失败：
+
+```console
+$ nub index.ts
+Error: .env.schema needs varlock, which isn't installed.
+Run `nub add -D varlock`.
+```
+
+## 覆盖移交
+
+显式的 [`envFile`](/docs/config#envfile) 设置优先于 schema，Varlock 不再参与这条链路。
+
+```jsonc title="nub.jsonc"
+{
+  "envFile": [".env"]  // 加载这个而不是 schema；false 表示什么都不加载
+}
+```
+
+`--env-file` 和 `--no-env-file` 标志对单次运行做同样的事，并且也会清除缺少 Varlock 的错误。在无法安装 Varlock 的机器上运行 schema 项目时使用它们。
+
+该设置在每个作用域都生效，因此 `nub config set --global envFile false` 也能作用到 schema 项目。若要在某个项目中无论全局如何都保留 Varlock，显式选择它：
+
+```jsonc title="nub.jsonc"
+{
+  "envFile": "varlock"  // 无论全局配置如何，都保留 Varlock
+}
+```
+
+<Callout>
+阅读 varlock.dev 上 Varlock 的[完整文档](https://varlock.dev)。
+</Callout>

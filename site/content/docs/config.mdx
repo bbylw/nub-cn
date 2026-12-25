@@ -1,0 +1,650 @@
+---
+title: 配置参考
+description: 配置 Nub 运行时、依赖安装和临时包运行的项目文件。
+---
+
+把 `nub.jsonc` 放在项目根目录，或在 monorepo 中放在工作区根目录。它接受的所有项目字段及其完整取值如下：
+
+```jsonc title="nub.jsonc" full
+{
+  "$schema": "https://nubjs.com/schema/latest.json",
+
+  // ── runtime — 文件运行、脚本和监听模式 ──
+  "preload": ["./setup.ts", "tsx/esm"],    // 路径或裸包说明符
+  "nodeOptions": ["--enable-source-maps"], // NODE_OPTIONS 接受的任意标志
+  "v8Flags": ["--stack-size=2000"],        // 完整的 V8 标志集
+  "nodeCompat": false,                     // true = 不做增强
+  "prefix": "dotenvx run --",              // 包裹文件运行、脚本和监听
+  // true = 自动发现 | false = 不加载 | "varlock"
+  "envFile": [".env", ".env.local"],
+
+  // text | jsonc | json5 | toml | yaml | ts | tsx | jsx
+  "loader": { ".graphql": "text" },
+  // warn | error | install | true | false
+  "verifyDeps": "warn",
+  // 路径、条件、转换默认值；不做类型检查
+  "tsconfig": "./tsconfig.runtime.json",
+  "conditions": ["development"],           // 在 "default" 之前匹配
+  // react | react-jsx | react-jsxdev
+  "jsx": "react-jsx",
+  "jsxImportSource": "preact",             // 自动运行时包
+  "jsxFactory": "createElement",           // 经典运行时工厂
+  "jsxFragmentFactory": "Fragment",        // 经典 fragment 工厂
+  "decorators": "legacy",                  // 传统 TS 语义
+  "emitDecoratorMetadata": true,           // 设计类型元数据
+
+  // ── installs — 各处通用布局；发布门槛仅在 Nub 身份下生效 ──
+  "install": {
+    // global-virtual-store | isolated | hoisted
+    "linker": "global-virtual-store",
+    "publicHoist": ["@types/*"],           // 名称模式；["*"] 表示全部
+    "minimumReleaseAge": "3d",             // 默认 24h，"0s" 关闭
+    "minimumReleaseAgeExclude": ["@company/*"]
+  }
+}
+```
+
+Nub 从工作目录向上查找，读取最近的那个文件。该文件是支持注释和尾随逗号的 JSON，未知的键或无效的取值会让命令报错停止。你可以手动编辑它，或使用 [`nub config`](#nub-config)。
+
+## 优先级
+
+每项设置都按同一条链路解析，最具体的优先：
+
+- **命令行选项** —— `nub --node app.ts`
+- **环境变量** —— `NODE_COMPAT=1`
+- **项目 `nub.jsonc`**
+- **全局 `nub.jsonc`** —— 每个项目的个人默认值
+- **内置默认值**
+
+全局文件位于 `~/.config/nub/nub.jsonc`，若设置了 `$XDG_CONFIG_HOME` 则位于其下；`nub config path` 会打印它的路径。它接受与项目文件相同的字段，外加仅限全局的 [`dlx`](#dlx) 块。
+
+由于全局文件会作用于你机器上的每个项目，Nub 读取它时比较宽松：无法识别的段会被忽略，而无效的取值会跳过整个文件，而不是让命令失败。
+
+## 相对路径
+
+有五个字段接受路径：[`preload`](#preload)、[`envFile`](#envfile)、[`tsconfig`](#tsconfig)，以及 [`nodeExecutable`](#nodeexecutable) 和 [`prefix`](#prefix) 的路径形式。相对路径相对于设置它的那个文件所在目录解析，而不是你的工作目录。
+
+在全局文件中，该目录就是你的配置目录。在那里请使用绝对路径或 `~/` 路径：
+
+```jsonc title="~/.config/nub/nub.jsonc"
+{
+  // ...
+  "envFile": [
+    ".env.shared",     // ~/.config/nub/.env.shared
+    "~/secrets/.env"   // 相对于你的主目录
+  ]
+}
+```
+
+相对于各个项目自身目录的路径应写在项目文件里。
+
+## JSON Schema
+
+Nub 为 `nub.jsonc` 发布了 JSON Schema，项目文件和全局文件都适用。把 `$schema` 键指向它即可获得编辑器补全和校验；Nub 自身会忽略该键。
+
+```jsonc title="nub.jsonc"
+{
+  "$schema": "https://nubjs.com/schema/latest.json",
+  // ...
+}
+```
+
+| URL | 作用 |
+| --- | --- |
+| [`latest.json`](https://nubjs.com/schema/latest.json) | 滚动 —— 匹配最新发布 |
+| `https://nubjs.com/schema/v0.7.json` | 固定到 `0.7` 次版本系列 |
+
+每个次版本系列都有自己的文件。[schema 索引](https://nubjs.com/schema)列出了全部。
+
+## 运行时
+
+顶层字段配置文件运行、包脚本和监听模式。
+
+### `preload`
+
+在入口文件之前加载一个或多个模块。每一项可以是路径或裸包说明符，按项目中 import 的方式解析。
+
+tsconfig 的 [`contentMappers`](/docs/runtime/loaders#内容映射器) 下列出的包无需在此列出即可加载。此处的条目在它们之后加载，并优先于它们。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "preload": [
+    "./instrumentation.ts",
+    "@company/telemetry/register"
+  ]
+}
+```
+
+裸说明符通过包的 `exports` 映射解析，因此 [`conditions`](#conditions) 会影响加载哪个文件。
+
+### `nodeOptions`
+
+向运行时命令传递 Node 选项。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "nodeOptions": [
+    "--enable-source-maps",
+    "--stack-trace-limit=50"
+  ]
+}
+```
+
+配置命令通过 `runtime.nodeOptions` 寻址该字段。裸 `nodeOptions` 键则是 pnpm 在 `.npmrc` 中的同名设置。
+
+```bash
+nub config set runtime.nodeOptions '["--enable-source-maps"]'
+```
+
+### `v8Flags`
+
+向 Nub 启动的每个 Node 进程传递 V8 标志，包括你的包脚本以 `node` 启动的那些进程。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "v8Flags": [
+    "--expose-gc",
+    "--stack-size=2000"
+  ]
+}
+```
+
+这些标志会通过命令行传给 Node，因此整个 V8 标志集都可用，包括 `NODE_OPTIONS` 拒绝的标志，例如 `--stack-size` 和 `--no-opt`。Node 自身的选项请使用 [`nodeOptions`](#nodeoptions)。
+
+### `nodeCompat`
+
+使用原生 Node 行为，同时保留 Nub 的 Node 版本选择。这是 `--node` 标志的项目级形式。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "nodeCompat": true
+}
+```
+
+此时 Nub 不加载任何运行时钩子、环境文件、预加载、自定义加载器或条件。
+
+### `nodeExecutable`
+
+指定要运行的 Node 二进制文件，而不是让 Nub 解析版本。`$(...)` 形式会运行一条打印路径的命令：
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "nodeExecutable": "$(mise which node)"
+}
+```
+
+该命令在你的工作目录中通过平台 shell（`sh -c`，Windows 上为 `cmd /C`）运行，因此像 mise、asdf、fnm 或 Volta 这类能感知目录的工具可以为该目录解析版本。Nub 读取输出的第一行。非零退出会以该工具的错误中止运行。要跳过项目的固定并采用 `PATH` 上的第一个 Node，请使用 `"$(which node)"`，Windows 上使用 `"$(where node)"`。
+
+路径也可以：
+
+```jsonc
+{
+  // ...
+  // 以下之一：
+  "nodeExecutable": "/opt/homebrew/bin/node",  // 绝对路径
+  "nodeExecutable": "~/.local/bin/node",       // 相对于主目录
+  "nodeExecutable": "./tools/node",            // 相对于此文件所在目录
+
+  // Windows：正斜杠或 \\
+  "nodeExecutable": "C:/Program Files/nodejs/node.exe"
+}
+```
+
+绝对路径只存在于你的机器上，所以通常应写在全局文件里。相对路径适合提交到仓库中的二进制文件。在 Windows 上，`.exe` 扩展名可以省略。
+
+两种形式都会绕过[固定来源](/docs/node#固定项来源)、Nub 的缓存和任何下载。二进制的版本仍会被检测，因此[下限和层级选择](/docs/runtime#支持的版本和层级)依然生效，当该版本与项目声明的固定冲突时 Nub 会发出警告。`NODE_EXECUTABLE` 环境变量是该字段的按 shell 形式，优先级高于它。
+
+### `prefix`
+
+在 Nub 为项目运行的所有内容前面加一条命令。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  // 像 shell 一样拆分；数组形式接受精确参数
+  "prefix": "dotenvx run --"
+}
+```
+
+前缀作用于文件运行、`package.json` 脚本和 `nub watch`：
+
+```bash
+nub server.ts        # dotenvx run -- node server.ts
+nub run build        # dotenvx run -- sh -c "<构建脚本>"
+nub watch server.ts  # dotenvx run -- node --watch server.ts
+```
+
+- 脚本是整体包裹的，因此不启动任何 Node 进程的脚本同样会在前缀后面运行。
+- 脚本内嵌套的 `nub run` 不会对同一个项目再次包裹。
+- 运行他人 CLI 的 `nubx` 和 [`nub dlx`](/docs/nubx#nub-dlx) 命令不使用前缀；兼容模式（`--node`）同样不使用。
+
+该程序先从项目的 `node_modules/.bin` 解析，再查 `PATH`，因此作为 devDependency 安装的包装器无需全局安装。路径也可以，绝对路径或相对于该文件的路径皆可。Windows 路径请使用数组形式，因为字符串形式会把反斜杠当作转义。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "prefix": ["./tools/wrap", "--quiet"]
+}
+```
+
+Nub 仍会为 Node 进程加载[环境文件](/docs/runtime/env)，在文件运行时包装器也能看到它们。自行管理环境的包装器可以把前缀与 `"envFile": false` 搭配使用。
+
+### `envFile`
+
+选择 Nub 加载哪些环境文件。
+
+| 取值 | 作用 |
+| --- | --- |
+| `true` | [自动发现](/docs/runtime/env#文件优先级) |
+| `false` | 不加载环境文件，也不使用 [Varlock](/docs/runtime/varlock) |
+| `[".env", ".env.local"]` | 恰好这些文件，按顺序加载；后面的值胜出 |
+| `"varlock"` | 把环境交给 Varlock |
+
+路径总是放在数组中，即使只有一个。路径会从环境展开 `${VAR}` 和 `$VAR`，并按[相对路径](#相对路径)所述解析。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "envFile": [".env", ".env.${APP_ENV}"]
+}
+```
+
+```bash
+APP_ENV=staging nub app.ts   # 读取 .env 和 .env.staging
+```
+
+只有在其他因素都未决定时，`.env.schema` 文件才会选择 Varlock。任何显式的 `envFile` 值在包括全局配置在内的每个作用域都优先于它，`--env-file` 和 `--no-env-file` 标志也是如此。若全局设置了 `"envFile": false`，项目可通过设置 `"envFile": "varlock"` 来保留 Varlock。
+
+### `loader`
+
+把扩展名映射到 Nub 的某个加载器。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "loader": {
+    ".graphql": "text",   // 将 schema 作为字符串导入
+    ".rules": "yaml",     // 恰好是 YAML 的项目文件
+    ".view": "tsx"        // 用你自己的名字命名的项目源码
+  }
+}
+```
+
+加载器名称：
+
+```text
+text
+jsonc
+json5
+toml
+yaml
+ts
+tsx
+jsx
+```
+
+Nub 已经能导入 `.txt`、`.jsonc`、`.json5`、`.toml`、`.yaml` 和 `.yml`，以及 TypeScript 和 JSX 扩展名。条目也可以覆盖其中之一：`".ts": "text"` 会把 TypeScript 源码作为字符串导入，`".ts": "tsx"` 则为它们开启 JSX。
+
+### `verifyDeps`
+
+在运行前检查已安装的依赖是否可能过期。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "verifyDeps": "error"
+}
+```
+
+| 取值 | 作用 |
+| --- | --- |
+| `"warn"`, `true` | 警告并运行（默认） |
+| `"error"` | 停止而不运行 |
+| `"install"` | 先运行 `nub install`，然后运行 |
+| `false` | 跳过检查 |
+
+### `tsconfig`
+
+选择 Nub 运行时读取的 TypeScript 配置。Nub 用它做[路径映射](https://www.typescriptlang.org/tsconfig/#paths)、[自定义条件](#conditions)以及 JSX 和装饰器设置，不用于类型检查。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "tsconfig": "./tsconfig.runtime.json"
+}
+```
+
+```jsonc title="tsconfig.runtime.json"
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  }
+}
+```
+
+下面的 JSX 和装饰器字段会覆盖对应的 `compilerOptions` 设置。在 TypeScript 项目中，最好在 tsconfig 里设置它们。
+
+### `conditions`
+
+添加包导出条件。Nub 会把每个条件作为 `--conditions` 传给 Node，与 Node 内置条件并列，你的名称会在 `default` 之前匹配。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "conditions": [
+    "development",
+    "react-server"
+  ]
+}
+```
+
+```json title="node_modules/example/package.json"
+{
+  "exports": {
+    ".": {
+      "development": "./development.js",
+      "default": "./production.js"
+    }
+  }
+}
+```
+
+Nub 还会应用 TypeScript 配置中的 [`customConditions`](https://www.typescriptlang.org/tsconfig/#customConditions)，包括通过 `extends` 继承来的。类型检查器所跟随的文件也就是实际运行的文件。
+
+```jsonc title="tsconfig.json"
+{
+  "compilerOptions": {
+    // 类型通过包的 "source" 导出解析
+    "customConditions": ["source"]
+  }
+}
+```
+
+### `jsx`
+
+无需 TypeScript 配置即可配置 JSX。模式有 `react`、`react-jsx` 和 `react-jsxdev`。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "jsx": "react-jsx",
+  "jsxImportSource": "preact"   // 自动运行时包
+}
+```
+
+经典运行时用 `jsxFactory` 作为元素函数，`jsxFragmentFactory` 作为 fragment 值：
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "jsx": "react",
+  "jsxFactory": "h",
+  "jsxFragmentFactory": "Fragment"
+}
+```
+
+### `decorators`
+
+启用 TypeScript 的传统装饰器转换，等同于 `experimentalDecorators`。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "decorators": "legacy"
+}
+```
+
+### `emitDecoratorMetadata`
+
+输出基于装饰器的依赖注入和 ORM 库所读取的设计类型元数据。它需要启用传统装饰器才生效。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "decorators": "legacy",
+  "emitDecoratorMetadata": true
+}
+```
+
+## `install`
+
+`install` 块包含四个字段。在项目中，布局字段处处生效；版本冷却字段仅在 Nub 作为项目的包管理器时生效。
+
+| 行为 | 字段 | 适用范围 |
+| --- | --- | --- |
+| `node_modules` 布局 | `linker`, `publicHoist` | 所有项目，包括 npm、pnpm、Yarn 和 Bun 现任者 |
+| 版本冷却窗口 | `minimumReleaseAge`, `minimumReleaseAgeExclude` | Nub 身份项目 |
+
+在其他现任者下，Nub 会指出它跳过的每个版本冷却字段：
+
+```text
+nub: `install.minimumReleaseAge` ignored — it is nub-native install config,
+and this project resolves as pnpm. Run `nub pm use nub` to make nub the
+project's package manager.
+```
+
+全局安装（`nub add -g`）只从全局文件读取这四个字段。对于 `nubx` 和 `nub dlx`，布局取自全局文件，版本冷却跟随当前项目，未设置时回退到全局文件。
+
+### `install.linker`
+
+选择依赖布局。字符串形式指定一种策略及其默认值。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "install": {
+    "linker": "hoisted"
+  }
+}
+```
+
+| 策略 | 布局 |
+| --- | --- |
+| `global-virtual-store` | 一个机器级共享存储，符号链接到各个项目。非 CI 环境下的默认值；参见[共享 vs 每项目存储](/docs/install/virtual-store#共享存储与每项目存储)。 |
+| `isolated` | 位于项目内部的存储，同样是符号链接。 |
+| `hoisted` | 扁平的实体目录，npm 和 Yarn 的形态。 |
+
+<Callout>
+在 pnpm.io 上阅读[完整文档](https://pnpm.io/settings/node-modules#nodelinker)。
+</Callout>
+
+在对象形式中，有两种策略接受额外的键：`global-virtual-store` 下的 `eject`，以及 `isolated` 下的 `hoist`。把键放在错误的策略下会报错，并指出它所属的策略。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "install": {
+    "linker": {
+      "strategy": "global-virtual-store",
+      "eject": ["electron", "@company/native-*"]
+    }
+  }
+}
+```
+
+通过 `eject` 移出的包会以实体目录写入项目，而不是从共享存储链接。适用于那些按自身磁盘位置解析路径的包，例如原生构建和自解压二进制文件。该列表会追加到 Nub 已移出的包上，因此 `"eject": []` 会保留内置列表不变。
+
+在 `isolated` 下，`hoist` 填充隐藏的回退树，供依赖导入它们从未声明的包时使用。取值可以是 `true`（全部，pnpm 的默认值）、`false`（未声明的导入会失败）或模式列表。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "install": {
+    "linker": {
+      "strategy": "isolated",
+      "hoist": ["*eslint*", "@types/*"]
+    }
+  }
+}
+```
+
+`"pnp"` 策略是保留的，指名它的安装会被 `ERR_NUB_CONFIG_UNSUPPORTED` 拒绝。
+
+### `install.publicHoist`
+
+把包放入项目的顶层 `node_modules`，而无需声明它们。适用于从项目根解析的工具，例如 TypeScript 查找 `@types/*`，或 linter 加载其插件。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "install": {
+    "publicHoist": ["@types/*", "*eslint*"]
+  }
+}
+```
+
+<Callout>
+在 pnpm.io 上阅读[完整文档](https://pnpm.io/settings/node-modules#publichoistpattern)。
+</Callout>
+
+单个 `"*"` 会提升所有包，类似 pnpm 的 `shamefully-hoist`。此时每个包都能解析其他所有包，布局不再是隔离的。
+
+### `install.minimumReleaseAge`
+
+拒绝发布时间太近的版本。Nub 默认强制执行 24 小时的[冷却窗口](/docs/install#冷却窗口)，该字段用于调整其长度；`"0s"` 将其关闭。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "install": {
+    "minimumReleaseAge": "3d"
+  }
+}
+```
+
+<Callout>
+在 pnpm.io 上阅读[完整文档](https://pnpm.io/settings/dependency-resolution#minimumreleaseage)。
+</Callout>
+
+时长是一个整数加一个单位：
+
+```text
+30s  # 秒
+20m  # 分钟
+12h  # 小时
+3d   # 天
+2w   # 周
+```
+
+当某个范围内没有任何版本的发布时间足够早时，安装会停止。
+
+用 `minimumReleaseAgeExclude` 排除必须立即更新的包：
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "install": {
+    "minimumReleaseAge": "3d",
+    "minimumReleaseAgeExclude": [
+      "@company/*",
+      "typescript"
+    ]
+  }
+}
+```
+
+## `dlx`
+
+`dlx` 块配置通过 `nubx`、`nub dlx` 和 `nub x` 进行的临时包运行。它只从全局文件读取，项目 `nub.jsonc` 若带有 `dlx` 块会使命令停止。
+
+`consent` 字段控制 `nubx` 的隐式 registry 获取。显式的 `nub dlx` 运行自带同意，不受影响。
+
+```jsonc title="~/.config/nub/nub.jsonc"
+{
+  // ...
+  "dlx": {
+    "consent": "prompt"   // 先询问；"never" 禁用隐式获取
+  }
+}
+```
+
+## `nub config`
+
+`nub config` 命令用于创建文件以及读写单个字段。
+
+```bash
+nub config init                               # 带注释的项目文件
+nub config set install.linker hoisted         # 写入 ./nub.jsonc
+nub config get install.linker                 # hoisted
+nub config delete install.minimumReleaseAge
+nub config path                               # 全局文件的位置
+```
+
+### 创建文件
+
+`init` 命令写入一个项目文件，除 `$schema` 外每个字段都被注释掉。在工作区任意位置运行，它都会把文件写到工作区根目录，所有成员都会读取该文件。它拒绝替换已存在的文件。
+
+```bash
+nub config init --global   # 全局文件，包含 dlx.consent
+nub global config init     # 等价的命令前缀形式
+```
+
+### 写入字段
+
+写入默认进入项目文件，`--global` 则写入全局文件。[`dlx`](#dlx) 下的字段总是写入全局文件。
+
+```bash
+nub config set --global envFile false       # 所有项目通用的个人默认值
+nub global config set envFile false         # 等价的命令前缀形式
+nub config set dlx.consent never            # 全局；选择器多余
+```
+
+每个字段都整体写入。数组或对象作为一个经 shell 引号包裹的 JSON 参数传入；标量无需 JSON 引号。
+
+```bash
+nub config set preload '["./setup.ts","tsx/esm"]'
+nub config set loader '{".graphql":"text",".rules":"yaml"}'
+nub config set install.linker \
+  '{"strategy":"isolated","hoist":["@types/*"]}'
+```
+
+取值会按读取文件时的同一套规则校验，因此被拒绝的写入不会改动文件。被接受的写入会保留注释、空行和键顺序。
+
+```text
+$ nub config set install.minimumReleaseAge 3
+nub: `install.minimumReleaseAge` in /app/nub.jsonc: invalid duration `3` —
+expected an integer followed by a unit s|m|h|d|w (e.g. "3d")
+```
+
+### 读取字段
+
+读取时先取项目文件，再回退到全局文件。结构化值打印为紧凑 JSON，可直接被 `set` 接受；标量字符串不加引号；未设置的字段打印 `undefined`。
+
+```bash
+nub config get --local nodeCompat   # 仅项目文件
+nub config get preload --json       # 精确的存储值
+```
+
+### `nub.jsonc` 之外的键
+
+不是 `nub.jsonc` 字段的键会读写 `.npmrc`，npm、Yarn 和 pnpm 也能看到它。在 pnpm 11 项目中，pnpm 从 `.npmrc` 移出的设置会改为写入 `pnpm-workspace.yaml`。registry 和认证相关的键在所有项目中都保留在 `.npmrc` 中。
+
+Nub 会拒绝没有任何东西会回读的键，并指出可用的替代方案：
+
+```text
+$ nub config set updateNotifier false
+Error: nub config set updateNotifier: `updateNotifier` is not a nub setting
+  nub does not check for its own updates while running a command. Run
+  `nub upgrade` when you want a new version.
+```
+
+被拒绝的键也不会出现在 `nub config list --all` 中。
+
+`nub.jsonc` 字段优先于同一设置在 `.npmrc` 中的写法。当项目设置了其中一个时，写入另一种写法会被拒绝：
+
+```text
+$ nub config set nodeLinker isolated
+Error: nub config set nodeLinker: this project sets `install.linker` in
+nub.jsonc, which outranks .npmrc, so the value written here would never be
+read
+  run `nub config set install.linker <value>` instead, or remove
+  `install.linker` from nub.jsonc
+```

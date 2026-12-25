@@ -1,0 +1,108 @@
+---
+title: Google Cloud Run
+description: 从源码构建官方 Nub 镜像，并作为 Cloud Run 服务部署。
+---
+
+Cloud Run 可以运行任何遵循其[容器运行时约定](https://docs.cloud.google.com/run/docs/container-contract)的镜像。官方 Nub 镜像包含 Cloud Run 需要的 `linux/amd64` 变体，并以非 root 用户运行。
+
+## Dockerfile
+
+```dockerfile title="Dockerfile"
+FROM ghcr.io/nubjs/nub:{{NUB_VERSION}}
+
+COPY --chown=node:node package.json package-lock.json ./
+RUN nub ci
+
+COPY --chown=node:node . .
+EXPOSE 8080
+CMD ["nub", "run", "start"]
+```
+
+把 `package-lock.json` 换成项目已有的锁文件。
+
+## HTTP 端点
+
+启动脚本的服务器必须在 Cloud Run 的 `PORT` 上监听 `0.0.0.0`，该端口默认为 `8080`：
+
+```ts title="server.ts"
+import { createServer } from "node:http";
+
+const port = Number(process.env.PORT || 8080);
+
+createServer((request, response) => {
+  response.writeHead(200, { "content-type": "application/json" });
+  response.end(JSON.stringify({ alive: true, runtime: "nub-on-node" }));
+}).listen(port, "0.0.0.0");
+```
+
+## 部署
+
+Cloud Run 从源码目录构建镜像并用一条命令完成部署。
+
+### 项目设置
+
+认证 Google Cloud CLI，选择启用了结算的项目，并启用构建与运行时服务：
+
+```bash
+gcloud auth login
+gcloud config set project PROJECT_ID
+gcloud services enable \
+  run.googleapis.com \
+  cloudbuild.googleapis.com \
+  artifactregistry.googleapis.com
+```
+
+部署者需要 Google 的[源码部署角色](https://docs.cloud.google.com/run/docs/deploying-source-code#before_you_begin)。除非项目另选构建器，源码构建以 Compute Engine 默认服务账号运行。项目管理员需要给该账号授予构建者角色：
+
+```bash
+PROJECT_NUMBER=$(gcloud projects describe PROJECT_ID \
+  --format="value(projectNumber)")
+COMPUTE_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+gcloud projects add-iam-policy-binding PROJECT_ID \
+  --member="serviceAccount:$COMPUTE_SA" \
+  --role="roles/run.builder"
+```
+
+### 从源码部署
+
+部署包含 Dockerfile 的目录。Cloud Build 构建镜像、存入 Artifact Registry 并创建 Cloud Run 修订版本：
+
+```bash
+gcloud run deploy nub-app \
+  --source . \
+  --region us-west1 \
+  --no-invoker-iam-check   # 公开；私有服务请省略
+
+URL=$(gcloud run services describe nub-app \
+  --region us-west1 \
+  --format="value(status.url)")
+curl --fail "$URL/alive"
+# {"alive":true,"runtime":"nub-on-node"}
+```
+
+`--no-invoker-iam-check` 标志让服务在没有 `allUsers` IAM 绑定的情况下公开，因此在域受限的共享策略下也有效。
+
+<Callout>
+阅读 cloud.google.com 上公开访问的[完整文档](https://docs.cloud.google.com/run/docs/authenticating/public)。
+</Callout>
+
+### 私有服务
+
+私有服务的调用方需要 Cloud Run Invoker 角色。用身份令牌测试：
+
+```bash
+TOKEN=$(gcloud auth print-identity-token)
+curl --fail -H "Authorization: Bearer $TOKEN" "$URL/alive"
+```
+
+## 预构建镜像
+
+源码部署会替你构建 `linux/amd64`。如果要在 Apple Silicon 机器上构建，请在推送到 Artifact Registry 之前显式选择平台：
+
+```bash
+docker build --platform linux/amd64 -t IMAGE_URL .
+docker push IMAGE_URL
+gcloud run deploy nub-app --image IMAGE_URL --region us-west1
+```
+
+GitHub Actions 也可以这样做：用 `setup-nub` 运行测试、构建 Dockerfile、通过工作负载身份联合认证到 Google，并把镜像推送到 Artifact Registry。

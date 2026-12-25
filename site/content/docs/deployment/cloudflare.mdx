@@ -1,0 +1,115 @@
+---
+title: Cloudflare
+description: Workers Builds 预装 Nub。Cloudflare Pages 则使用托管构建器的 devDependency 模式。
+---
+
+Cloudflare 的 [Workers Builds 镜像](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/) 自 2026 年 7 月 30 日起内置 Nub。Nub 运行构建；部署的 Workers 运行在 Cloudflare 的运行时上。
+
+## 构建设置
+
+Workers Builds 的 `PATH` 上已有 `nub` 二进制文件，因此 package 脚本可以直接调用 `nub` 或 `nubx`，无需安装步骤，也无需 devDependency：
+
+```json title="package.json"
+{
+  "scripts": {
+    "build": "nub run i18n:compile && nubx vite build"
+  }
+}
+```
+
+把 **Settings → Build → Build command** 设为 `nub run build`。Workers Builds 不从 `wrangler.jsonc` 读取构建设置。
+
+<Callout>
+阅读 developers.cloudflare.com 上构建配置的[完整文档](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)。
+</Callout>
+
+## 让 Nub 执行安装
+
+Workers Builds 会在构建命令之前安装依赖，并按锁文件选择包管理器。它不识别 `nub.lock`，因此会回退到另一个管理器并写入第二个锁文件，随后 `nub install` 会拒绝猜测哪个锁文件属于项目。
+
+设置一个构建变量，让 Cloudflare 跳过它的安装：
+
+```bash
+SKIP_DEPENDENCY_INSTALL=true
+```
+
+然后在构建命令中安装：
+
+```bash
+nub install && nub run build
+```
+
+带有 `pnpm-lock.yaml`、`package-lock.json` 或 `bun.lock` 的项目不需要这两步。Cloudflare 用该管理器安装，Nub 读取同一个锁文件。
+
+## HTTP 端点
+
+Workers 使用 `fetch` 处理器而不是 Node HTTP 服务器：
+
+```ts title="src/index.ts"
+export default {
+  fetch() {
+    return Response.json({
+      alive: true,
+      provider: "cloudflare",
+      runtime: "cloudflare-workers",
+    });
+  },
+};
+```
+
+让 Wrangler 指向该处理器：
+
+```json title="wrangler.jsonc"
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nub-app",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-30"
+}
+```
+
+Wrangler 会自行打包 TypeScript 处理器，因此这个示例不需要构建命令。
+
+## 部署
+
+在 Cloudflare 控制台连接仓库，默认部署命令是 `npx wrangler deploy`。从工作站部署：
+
+```bash
+nubx -y wrangler deploy
+curl --fail https://nub-app.ACCOUNT.workers.dev
+# {"alive":true,"provider":"cloudflare","runtime":"cloudflare-workers"}
+```
+
+## 版本固定
+
+Workers Builds 用 asdf 提供工具，因此项目根目录的 `.tool-versions` 可以同时固定 Nub 和 Node。Nub 也读取同一个文件来确定自己的 Node。
+
+```text title=".tool-versions"
+nodejs 24.18.0
+nub {{NUB_VERSION}}
+```
+
+镜像未携带的固定版本会在构建时下载。没有固定时，镜像默认 Node 24.18.0，同时也携带 Node 22.23.2。`.node-version` 或 `.nvmrc` 文件同样可以选择 Cloudflare 和 Nub 都读取的 Node 版本。
+
+把 `@nubjs/nub` 添加为 devDependency 同样可行，并在锁文件中固定 Nub 版本。
+
+## Pages
+
+Cloudflare Pages 的构建镜像不包含 Nub（[跟踪 issue](https://github.com/cloudflare/pages-build-image/issues/13)）。请把 npm 包添加为 devDependency，安装时会把两个命令链接到 `node_modules/.bin`：
+
+```json title="package.json"
+{
+  "devDependencies": {
+    "@nubjs/nub": "^{{NUB_VERSION}}"
+  },
+  "scripts": {
+    "build": "nubx vite build"
+  }
+}
+```
+
+其他托管构建器上的同一模式见[托管构建器](/docs/deployment#托管构建器)。
+
+<Callout>
+阅读 developers.cloudflare.com 上 Pages 构建配置的[完整文档](https://developers.cloudflare.com/pages/configuration/build-configuration/)。
+</Callout>

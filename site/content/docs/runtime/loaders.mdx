@@ -11,7 +11,7 @@ description: 将 JSON、JSONC、JSON5、TOML、YAML 和纯文本文件作为默�
 
 ```ts
 import config from "./config.yaml";  // 解析后的对象
-import flags from "./feature.jsonc"; // 解析后的对象（注释已剥离）
+import flags from "./feature.jsonc"; // 解析后的对象（已去除注释）
 import pkg from "./Cargo.toml";      // 解析后的对象
 import schema from "./schema.json5"; // 解析后的对象（JSON5 超集）
 import prompt from "./prompt.txt";   // 字符串
@@ -19,22 +19,103 @@ import prompt from "./prompt.txt";   // 字符串
 
 ## 扩展名
 
-加载器按键文件扩展名工作：
+Nub 按文件扩展名选择加载器。普通 `.json` 不在该集合中，因为 Node 原生导入 JSON。
 
-- `.jsonc` — 带注释的 JSON
-- `.json5` — JSON5 超集
-- `.toml`
-- `.yaml` / `.yml`
-- `.txt` — 作为字符串加载，不解析
+| 扩展名 | 导入为 |
+| --- | --- |
+| `.jsonc` | 带注释的 JSON，解析 |
+| `.json5` | JSON5，解析 |
+| `.toml` | TOML，解析 |
+| `.yaml`、`.yml` | YAML，解析 |
+| `.txt` | 字符串，不解析 |
 
-`.json` 扩展名故意不在此集合中——它是 Node 原生的（`resolveJsonModule`），所以 Nub 将它留给 Node。
+## 内容映射器
+
+TypeScript 7.1 的[内容映射器](https://github.com/microsoft/typescript-go/pull/4712)会类型检查其他文件类型，但 TypeScript 从不运行它们。运行时的一半是包的 `./register` 导出，Nub 会为 tsconfig 列出的每个包预加载它。
+
+```jsonc title="tsconfig.json"
+{
+  // ...
+  "contentMappers": [
+    { "package": "motherload", "extensions": [".toml", ".yaml"] }
+  ]
+}
+```
+
+```ts title="main.ts"
+import config from "./config.yaml"; // 由 motherload/register 加载
+```
+
+```sh
+nub main.ts
+```
+
+无需传递 `--import`，也无需向 `nub.jsonc` 添加任何内容。映射器优先于 Nub 自身的加载器。
+
+- **使用哪个 tsconfig：** 离入口文件最近的那个，对于 `nub run` 则是离包最近的那个。会遵循 `extends` 和 `references`，每个 `package` 从声明它的配置开始解析。
+- **顺序：** 与 TypeScript 一样，最长扩展名先应答，因此 `.schema.jsonc` 优先于 `.jsonc`。[`preload`](/docs/config#preload) 条目先于任何映射器应答。
+- **无运行时：** 未安装、没有 `./register` 导出，或其 register 需要更新 Node 的包会被跳过。导入其某个扩展名会失败，错误信息会指出该包。
+
+`--node` 和 `NODE_COMPAT` 不加载任何 register。
+
+### 选项
+
+条目的 `options` 会以 JSON 形式通过 `CONTENT_MAPPER_OPTIONS` 环境变量传给其 register。
+
+```jsonc title="tsconfig.json"
+{
+  "contentMappers": [
+    {
+      "package": "sql-mapper",
+      "extensions": [".sql"],
+      "options": { "dialect": "postgres" }
+    }
+  ]
+}
+```
+
+该变量仅在该 register 的模块求值期间设置，因此永远不会到达你的应用或其启动的进程。
+
+### 包作者
+
+包通过在其内容映射器旁导出 `./register` 来参与。导入该模块会注册运行时钩子，并在顶层读取其选项。
+
+```json title="package.json"
+{
+  "name": "sql-mapper",
+  "exports": { "./register": "./register.mjs" },
+  "typescript": { "contentMapper": { "exec": ["node", "mapper.mjs"] } }
+}
+```
+
+```js title="register.mjs"
+import { registerHooks } from "node:module";
+import { fileURLToPath } from "node:url";
+import { compile } from "./compile.mjs";
+
+const options = JSON.parse(process.env.CONTENT_MAPPER_OPTIONS ?? "{}");
+
+registerHooks({
+  load(url, context, next) {
+    if (!url.endsWith(".sql")) return next(url, context);
+    const source = compile(fileURLToPath(url), options);
+    return { format: "module", source, shortCircuit: true };
+  },
+});
+```
+
+相同的导出在原生 Node 下也能运行，此时该变量由你自行设置：
+
+```sh
+CONTENT_MAPPER_OPTIONS='{"dialect":"postgres"}' \
+  node --import sql-mapper/register main.ts
+```
 
 ## 默认导出
 
-数据模块暴露单个默认导出——解析后的值，与 Node 自身的 JSON 模块完全一样。没有命名导出；解构默认导出来提取顶层键。
+数据模块只有一个默认导出，即解析后的值，与 Node 自身的 JSON 模块一样。没有命名导出，因此请解构默认导出来提取顶层键。
 
-```yaml
-# config.yaml
+```yaml title="config.yaml"
 host: localhost
 port: 5432
 ```
@@ -44,16 +125,66 @@ import config from "./config.yaml"; // { host: "localhost", port: 5432 }
 const { host, port } = config;      // "localhost", 5432
 ```
 
-对象格式的类型为 `Record<string, unknown>`，所以解构的键是 `unknown`——在使用处收窄或转换。顶层值为数组或标量的数据文件通过默认导出导入为该值；需要转换，因为通配类型假设是对象。
+对象格式的类型为 `Record<string, unknown>`，因此在使用处收窄或转换解构出的键。顶层值为数组或标量的文件会作为该值导入；请对其进行转换，因为类型假定它是对象。
 
-## 将任意文件作为文本导入
+## 值
 
-添加 `with { type: "text" }` 导入属性以将文件原始内容读取为字符串，无论其扩展名。
+YAML 遵循 YAML 1.2 核心模式，与 `yaml` 包一致。`.nan` 和 `.inf` 是数字，未加引号的 `nan`、`yes` 或 `2001-12-14` 是字符串，超过 `Number.MAX_SAFE_INTEGER` 的整数会舍入到最近的数字。
+
+JSON 没有对应形式的 TOML 值会保留其类型：
+
+| TOML | JavaScript |
+| --- | --- |
+| `9007199254740993`（超过 `Number.MAX_SAFE_INTEGER`） | `9007199254740993n` |
+| `nan`、`-inf` | `NaN`、`-Infinity` |
+| `1979-05-27T07:32:00Z` | `Date` |
+| `1979-05-27T07:32:00`（本地） | 本地时区的 `Date` |
+| `1979-05-27` | UTC 午夜的 `Date` |
+| `07:32:00` | `"07:32:00.000"` |
+
+JSON5 的 `NaN` 和 `Infinity` 也是数字。
+
+## 文本导入
+
+添加 `with { type: "text" }` 导入属性即可将任意文件的原始内容读取为字符串。该属性优先于解析，因此以这种方式读取的 `.yaml` 或 `.json` 文件是原始文本。
 
 ```ts
 import readme from "./README.md" with { type: "text" };  // 字符串
 import query from "./query.sql" with { type: "text" };   // 字符串
-import raw from "./config.yaml" with { type: "text" };    // YAML 源码，未解析
+import raw from "./config.yaml" with { type: "text" };   // YAML，未解析
 ```
 
-该属性优先于解析：以这种方式读取的 `.yaml` 或 `.json` 文件是原始文本，而非解析后的值。文本导入是单个默认导出，与数据加载器一样——没有命名导出。
+<Callout>
+阅读 developer.mozilla.org 上关于导入属性的[完整文档](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/import/with)。
+</Callout>
+
+TypeScript 7.1 通过 `.d.ts` 文件中的一条声明为所有文本导入提供类型：
+
+```ts title="text.d.ts"
+declare module "*" with { type: "text" } {
+  const text: string;
+  export default text;
+}
+```
+
+## 自定义扩展名
+
+在 [nub.jsonc](/docs/config#loader) 中将自己的扩展名映射到 Nub 的某个加载器。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "loader": {
+    ".config": "jsonc",  // 带注释的 JSON
+    ".data": "yaml"
+  }
+}
+```
+
+加载器名称为：
+
+```text
+text  jsonc  json5  toml  yaml  ts  tsx  jsx
+```
+
+任何其他值都会使命令停止并报错。

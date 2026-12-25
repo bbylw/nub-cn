@@ -1,5 +1,0 @@
-{
-  "title": "包管理器",
-  "defaultOpen": false,
-  "pages": ["...", "pnpm", "npm", "bun", "yarn", "virtual-store"]
-}

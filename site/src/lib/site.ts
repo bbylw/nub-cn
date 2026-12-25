@@ -12,6 +12,9 @@ export const DESCRIPTION =
 
 export const GITHUB_URL = 'https://github.com/nubjs/nub'
 
+/** Current Nub release, substituted into docs code samples as `{{NUB_VERSION}}`. */
+export const NUB_VERSION = '0.11.8'
+
 export const JSON_LD = {
   '@context': 'https://schema.org',
   '@graph': [

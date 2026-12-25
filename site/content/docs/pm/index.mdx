@@ -1,0 +1,181 @@
+---
+title: 包元管理器
+description: 像 corepack 一样，用原生 Rust 提供并运行项目固定的包管理器。确切的 pnpm、npm 或 yarn 发布版本会被获取、验证、缓存，并在项目的 Node 上运行。
+---
+
+Nub 读取项目的包管理器固定项，并在项目的 Node 下运行该确切版本。首次运行会从 npm registry 获取它，验证其完整性，并缓存到 `~/.cache/nub/pm` 下。
+
+`nub install` 是独立的：它始终运行 Nub 自己的引擎，而固定项（没有固定项时是锁文件）决定它遵循哪个管理器的锁文件格式、配置文件和行为。要运行固定的管理器本身（如裸 `pnpm` 或 `yarn` 命令），则需要[垫片](/docs/pm/pm-shim)。
+
+```console
+$ nub pm which
+/Users/you/.cache/nub/pm/pnpm/9.15.4/package/bin/pnpm.cjs
+» resolved from packageManager (pnpm@9.15.4)
+```
+
+没有 corepack 的 `enable` 步骤，也没有内置版本表，因此较旧的 Nub 二进制仍能提供今天的 pnpm。
+
+## 固定项解析
+
+Nub 在工作区根目录按以下顺序读取固定项：
+
+1. **`.yarnrc.yml` `yarnPath`** — 提交的 Yarn Berry 发布
+2. **`package.json#/packageManager`** — corepack 字段，精确版本（`pnpm@9.15.4`，可选 `+sha512.<hash>`）
+3. **`package.json#/devEngines/packageManager`** — `{ name, version }`，其中版本可以是范围
+
+范围应放在 `devEngines` 中。对于 pnpm 11.1.3 及更高版本，只要范围允许，就会运行 `pnpm-lock.yaml` 在 `packageManagerDependencies` 中记录的版本，与 pnpm 一致。`packageManager` 中的范围仍会解析为匹配的最新发布，但会对 pnpm 10 及更高版本发出警告，因为这些版本会忽略其中的范围。锁文件从不隐含固定项。没有固定项时，`nub pm which` 会报错并指向 [`nub pm use`](#nub-pm-use)。
+
+## CLI
+
+`nub pm` 命令解析、固定并缓存项目使用的包管理器。
+
+### `nub pm which`
+
+打印解析出的包管理器；如果尚未缓存则提供它。路径输出到 stdout，来源输出到 stderr：
+
+```bash
+PM=$(nub pm which)   # 仅路径
+```
+
+### `nub pm use`
+
+声明项目的包管理器：npm、pnpm、Yarn 或 Bun。该命令解析版本、获取并验证它、写入固定项，并转换锁文件。
+
+```bash
+nub pm use pnpm           # 最新 pnpm（latest dist-tag）
+nub pm use npm@10         # 最新 10.x
+nub pm use pnpm@9.15.4    # 精确
+nub pm use yarn@4         # 最新 Yarn 4.x
+```
+
+裸 `nub pm use yarn` 会固定 classic Yarn 1，除非项目的 `yarn.lock` 已经是 Berry（Yarn 2+）格式。此时它会固定最新的 Berry 发布。
+
+将 npm 项目迁移到 pnpm：
+
+```console
+$ nub pm use pnpm@11.5.3
+Fetching pnpm 11.5.3 (4 MB)...
+using pnpm@11.5.3
+  package.json: packageManager = pnpm@11.5.3
+  package.json: devEngines.packageManager =
+    { name: "pnpm", version: "11.5.3", onFail: "warn" }
+  pnpm-lock.yaml: written (converted from package-lock.json)
+  package-lock.json: removed (migrated)
+  pnpm-lock.yaml: packageManagerDependencies = pnpm@11.5.3 (+integrity)
+```
+
+它会写入三项内容，重新运行是无操作：
+
+- **`package.json#/packageManager`** — 精确版本加上来自已验证 tarball 的 `+sha512` 哈希，这是 corepack、pnpm 和 turbo 读取的字段
+- **`package.json#/devEngines/packageManager`** — `{ name, version: "^<exact>", onFail: "warn" }`，这是 npm 和 pnpm 执行的范围加策略形式
+- **新管理器格式的锁文件** — 其他格式的锁文件会被转换（保留其解析状态）并删除旧文件；已是目标格式的锁文件保持不变。对于 pnpm 11 及更高版本，固定的 pnpm 还会记录在锁文件的 `packageManagerDependencies` 中，pnpm 的冻结安装需要它
+
+对于 pnpm 11 及更高版本，两个字段都保存相同的精确版本且不带哈希，因为 pnpm 11 在二者不一致时会发出警告。完整性信息改为放在 `pnpm-lock.yaml` 中，全新下载会据此校验。在锁文件记录它之前，哈希保留在 `package.json` 中：pnpm 11.8 之前仅在 `packageManager` 上，从 11.8 起在两个字段上。转换后的锁文件可通过新管理器的冻结安装，例如 `pnpm install --frozen-lockfile`。
+
+<Callout title="配置不迁移">
+切换管理器只转换锁文件，不转换你的配置。`.npmrc`、任何 `pnpm.*` 字段、`pnpm-workspace.yaml` 设置以及其他管理器特定的配置保持原样。
+</Callout>
+
+以下五种情况会在写入任何内容前停止该命令：
+
+- **多个外来格式锁文件** — 先删除过时的。
+- **二进制 `bun.lockb` 源** — 先用 `bun install --save-text-lockfile` 重新生成为文本。
+- **在 Berry `yarn.lock` 之上固定 Yarn 1** — classic 会降级格式。
+- **在另一管理器的锁文件之上固定 Berry** — Nub 不会转换为 Berry 格式；删除旧锁文件，Yarn 会在首次安装时写入 `yarn.lock`。
+- **在使用 `workspace:` 协议的图上固定 Yarn 1** — classic Yarn 无法表达它。
+
+运行 `use bun` 会写入固定项和锁文件，但不会提供 Bun。
+
+### `nub pm pin`
+
+将项目固定到精确的 Nub 版本，默认是正在运行的版本。关于固定项的作用，参见[固定 Nub 自身](#固定-nub-自身)。
+
+```bash
+nub pm pin           # 固定正在运行的 Nub
+nub pm pin 0.2.10    # 固定精确版本
+```
+
+```console
+$ nub pm pin
+pinned nub@0.2.10
+  package.json: packageManager = nub@0.2.10
+  package.json: devEngines.packageManager =
+    { name: "nub", version: "^0.2.10", onFail: "ignore" }
+```
+
+它只写入两个固定字段，不进行锁文件转换或配置迁移；[`nub pm use nub`](#nub-pm-use) 才是完整切换到 Nub。版本必须精确。
+
+### `nub pm update`
+
+将固定项提升到满足 `devEngines` 范围的最新版本，没有范围时则提升到 registry 的 `latest`。与固定项重复的 `devEngines` 版本（Nub 为 pnpm 11 写入的就是这种）会在其主版本内随之移动。该命令提供新版本并重写固定项，对于 pnpm 11 及更高版本还会重写其在 `pnpm-lock.yaml` 中的记录。对于你自己写的范围，pnpm 11.1.3 及更高版本仅将新版本保留在 `pnpm-lock.yaml` 中，该命令会移除 `packageManager`（当它与范围不一致时 pnpm 会发出警告）。别名：`nub pm up`。
+
+```console
+$ nub pm update
+Fetching pnpm 9.15.9 (4 MB)...
+updated pnpm 9.15.4 → 9.15.9
+```
+
+### `nub pm cache`
+
+列出或清除缓存的包管理器，存储在 `~/.cache/nub/pm/<pm>/<version>`。
+
+```console
+$ nub pm cache
+pnpm@9.15.4
+yarn@1.22.22
+$ nub pm cache clear
+```
+
+缓存的精确固定项可离线运行。Nub 仅在解析锁文件未记录的范围或获取缺失版本时才联系 registry。
+
+### `nub pm shim`
+
+将裸 `pnpm`、`npm` 和 `yarn` 命令通过 Nub 路由到固定的管理器；`nub pm unshim` 移除垫片。垫片是可选的，因为 `nub install` 和 `nub run` 在 Nub 自己的引擎上工作。参见[Corepack 风格垫片](/docs/pm/pm-shim)。
+
+## 固定 Nub 自身
+
+`packageManager` 字段也可以固定 Nub。当正在运行的 Nub 是不同版本时，它会获取该确切发布、验证其校验和并移交，因此每位贡献者都使用相同的 Nub 安装。
+
+```json title="package.json"
+{
+  "packageManager": "nub@0.2.9"
+}
+```
+
+只有安装动词会移交：
+
+```console
+$ nub install
+nub: provisioning pinned nub@0.2.9 (darwin-arm64)...
+nub: provisioned nub@0.2.9
+```
+
+文件运行器、`nub run`、[`nubx`](/docs/nubx)、版本管理和自更新从不读取该固定项。损坏、缺失或版本错误的发布是硬错误。提供的发布存储在 `~/.cache/nub/self/<version>`，之后可离线运行。非精确固定项会运行已安装的 Nub 并给出提示，因为 `packageManager` 字段仅支持精确版本。
+
+要忽略固定项运行已安装的 Nub，设置 `NUB_SELF_SHIM=0`。它会为整个进程树禁用移交：
+
+```bash
+NUB_SELF_SHIM=0 nub install
+```
+
+## `.npmrc`
+
+包管理器下载经过你的 `.npmrc`：`registry=` 选择镜像，`//host/:_authToken=` 进行认证。设置 `NPM_CONFIG_USERCONFIG` 可移动用户文件，`npm_config_registry` 或 `NPM_CONFIG_REGISTRY` 覆盖 `registry=`。
+
+```ini title="~/.npmrc"
+registry=https://npm.corp.example/artifactory/api/npm/npm/
+//npm.corp.example/artifactory/api/npm/npm/:_authToken=${CORP_NPM_TOKEN}
+```
+
+环境占位符（`${VAR}`）会在用户 `~/.npmrc` 和 `npm_config_*` 变量中展开。提交到仓库的项目 `.npmrc` 按字面读取，因此克隆的仓库无法将你的密钥发送到它选择的主机。在受信任的 CI 上，设置 `PNPM_CONFIG_NPMRC_AUTH_FILE=.npmrc` 也可展开项目文件。
+
+要从与依赖不同的 registry 获取包管理器，设置 `COREPACK_NPM_REGISTRY`，认证则使用 `COREPACK_NPM_TOKEN`。
+
+<Callout>
+在 docs.npmjs.com 上阅读 npmrc 文件的[完整文档](https://docs.npmjs.com/cli/v11/configuring-npm/npmrc)。
+</Callout>
+
+## 相关
+
+- [nub.jsonc](/docs/config) — Nub 自身运行时、安装和临时运行设置的项目文件。
+- [包管理器](/docs/install) — 安装引擎，由 `install` 块配置。

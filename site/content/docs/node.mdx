@@ -1,13 +1,9 @@
 ---
 title: Node 管理器
-description: 管理 Nub 提供的 Node 版本——固定一个版本并自动获取，或用 install、list、uninstall 和 pin 子命令显式驱动缓存。
+description: 管理 Nub 提供的 Node 版本。固定一个版本即可自动获取，或通过 install、list、uninstall 和 pin 子命令显式管理缓存。
 ---
 
-Nub 在原生 Node 上运行你的代码并为你提供正确版本。固定一个版本、运行文件，匹配的 Node 被下载和缓存而无需第二个命令——[隐式路径](/docs/runtime#node-version-resolution)覆盖常见情况，所以你很少手动管理版本。`nub node` 子命令覆盖自动路径达不到的：运行前预热缓存、列出已安装的、回收磁盘和记录固定。
-
-## 自动提供
-
-在项目中放置 `.node-version` 或 `.nvmrc`（或 `package.json` 中的 `engines.node` 范围）然后运行 `nub`。如果该 Node 已在你的机器上则按原样使用；如果没有，Nub 从 nodejs.org 下载匹配的原生构建——SHA-256 验证并缓存在 `~/.cache/nub/node` 下——然后运行你的代码。Nub 自身提供固定版本而非交给 `nvm`、`fnm` 或 `mise`；当树上任何地方都没有固定时，它使用 `PATH` 上已有的 `node`。
+Nub 在原生 Node 上运行你的代码，并提供项目固定的版本。固定一个版本、运行一个文件，匹配的 Node 就会被下载并缓存，无需第二个命令。
 
 ```console
 $ echo {{NODE_VERSION}} > .node-version
@@ -15,76 +11,87 @@ $ nub index.ts
 Using Node.js {{NODE_VERSION}} (resolved from .node-version)
 Installing from nodejs.org... (24 MB)
 Installed in 8.0s
-# ...你的脚本运行，确切在你固定的 Node 上
+# ...你的脚本运行，确切运行在你固定的 Node 上
 ```
 
-在完全没有 Node 的新机器上——你先安装了 Nub——裸 `nub file.ts` 仍能运行。无固定且 `PATH` 上无 `node` 时，Nub 提供最新发布版本并在其上运行你的代码，下载前重用缓存中已有的最新版本。无论何时想要可重现版本就固定一个（`nub node pin <version>`）；在那之前，每次运行拾取最新。
+`nub node` 子命令涵盖显式步骤：预热缓存、列出和移除版本，以及写入固定项。
+
+## 自动提供
+
+固定项可以是 `.node-version`、`.nvmrc`，或 `package.json` 中的 `engines.node` 范围。当该 Node 已存在于你的机器上时，Nub 会使用它。否则 Nub 从 nodejs.org 下载原生构建，验证其 SHA-256，并缓存到 `~/.cache/nub/node` 下。
+
+没有固定项时，Nub 使用 `PATH` 上的 `node`。在没有 Node 的机器上，它会重用最新的缓存版本，或提供能在该机器上运行的最新发布（在 Linux 上，Node 25 及更高版本需要 `libatomic`）：
 
 ```console
-$ nub app.ts          # 新机器：无固定，PATH 上无 Node
+$ nub app.ts          # 新机器：无固定项，PATH 上无 Node
 Using Node.js {{NODE_VERSION}} (resolved from latest)
 Installing from nodejs.org... (30 MB)
 Installed in 5.1s
 # ...你的脚本运行
 ```
 
-以下内容是关于有意识地执行这些步骤之一而非让它在下次运行时发生。关于完整提供故事——`~/.cache/nub` 布局、每调用垫片——参见[运行文件 → Node 版本](/docs/runtime#node-version-resolution)。
+没有固定项时，版本取决于机器；[`nub node pin`](#nub-node-pin) 可使其可重现。
 
 ## 版本优先级
 
-两个问题决定运行哪个 Node：*固定哪个版本*，然后*该二进制文件从哪来*。两者都按固定顺序解析。
+Nub 首先从最近的固定项中选择版本，然后找到满足它的二进制文件。
 
-### 固定哪个版本
+### 固定项来源
 
-与 Corepack 的垫片一样，`nub` 自身按需自动安装 Node 版本。当你用 `nub` 运行文件时，它推断你项目期望的 Node 版本，然后提供和缓存它。Nub 从工作目录向上遍历到最近的固定，最高优先级在前：
+Nub 从工作目录向上查找到最近的固定项。优先级从高到低：
 
-1. **`NODE_EXECUTABLE`** — Node 二进制的绝对路径。硬覆盖：它跳过固定文件读取、缓存、`nvm` 和任何下载，直接使用该二进制文件。其版本仍被检测，所以 Node 下限检查和层级分派仍适用。这是唯一的版本管理覆盖。
-2. **`package.json#/devEngines/runtime`** — `node` 条目（精确或范围）。声明非 Node 运行时的 `devEngines.runtime` 默认拒绝；`onFail: "warn"` 打印通知并回退，`onFail: "ignore"` 静默回退。
-3. **`.node-version`**
-4. **`.nvmrc`**
-5. **`package.json#/engines/node`** — 解释为解析范围而非精确固定：Nub 解析到满足它的最新可用版本。
-6. **树上任何地方都没有固定** — `PATH` 上的 `node`，或完全没有 `node` 时的最新发布。
+1. **`NODE_EXECUTABLE`** — Node 二进制文件的绝对路径
+2. **`nub.jsonc` 中的 `nodeExecutable`** — 路径，或打印路径的命令
+3. **`package.json#/devEngines/runtime`** — `node` 条目
+4. **`.node-version`**
+5. **`.nvmrc`**
+6. **`.tool-versions`** — asdf/mise 文件
+7. **`package.json#/engines/node`**
+8. **无固定项** — `PATH` 上的 `node`，否则是最新的缓存版本，否则下载能在该机器上运行的最新发布
 
-此解析的 Node 版本被自动安装并缓存以供将来运行。
+前两项指定二进制文件，完全跳过版本解析；参见 [`nodeExecutable`](/docs/config#nodeexecutable)。存在工作区根目录时，两个 `package.json` 字段都从工作区根读取，因此 monorepo 只需固定一次 Node。依赖构建脚本在安装期间使用该根固定项，而成员内的 `nub run` 使用成员自己的固定项。
 
-```sh
-$ echo {{NODE_MAJOR}} > .node-version
-$ nub hello.ts
-Using Node.js {{NODE_VERSION}} (resolved from .node-version)
-Installed in 9.8s
-Hello world!
+两个字段都采用 `engines.node` 语法，因此都可以是范围或精确版本。对于包含范围的 `.node-version` 或 `.nvmrc`，Nub 会发出警告并跳过。
+
+```json title="package.json"
+{
+  "devEngines": { "runtime": { "name": "node", "version": "22.15.0" } },
+  "engines": { "node": ">=20 <23" }
+}
 ```
 
-在单个目录中，`.node-version` 优先于 `.nvmrc`（它是工具中性的标准）。发现**向上**遍历目录树到最近的固定并**跳过**位于已安装依赖（`node_modules` 下）中的固定文件——依赖自身的 CI 固定从不驱动你的项目。`package.json` 字段（`devEngines.runtime`、`engines.node`）从**工作区根**清单读取（当上方存在一个时），否则最近的 `package.json`——monorepo 在根处一次性固定其 Node。
+精确版本也会固定补丁版本。范围会使用你机器上已存在且满足它的 Node，否则使用范围内能在该机器上运行的最新发布版本。`onFail` 策略不适用于 `node` 条目。只指定其他运行时（如 Bun）的 `devEngines.runtime` 会停止运行，除非其 `onFail` 为 `"warn"` 或 `"ignore"`。
 
-### 二进制文件从哪来
+<Callout>
+在 docs.npmjs.com 上阅读 `devEngines` 和 `engines` 字段的[完整文档](https://docs.npmjs.com/cli/v11/configuring-npm/package-json#devengines)。
+</Callout>
 
-一旦版本固定，Nub 按顺序找到它的二进制文件：
+### 二进制文件来源
 
-1. **`PATH` 上的 `node`**，如果其版本满足固定——所以 `fnm` / `Volta` / `mise` 自动切换就能工作。
-2. **Nub 自身的下载存储**（`~/.cache/nub/node/<version>/`）。
-3. **`nvm` 安装的版本**（nvm 扫描）。
-4. **从 nodejs.org 下载匹配的原生构建**——SHA-256 验证并缓存——否则报错。
+版本固定后，Nub 按以下顺序查找二进制文件：
+
+1. **`PATH` 上的 `node`**，当其版本满足固定项时，因此 `fnm`、Volta 和 `mise` 的自动切换会得到尊重
+2. **Nub 的下载存储**（`~/.cache/nub/node/<version>/`）
+3. **由 `nvm` 安装的版本**
+4. **从 nodejs.org 下载**，经 SHA-256 验证并缓存
+
+`PATH` 遍历会跳过版本管理器没有可提供 Node 的垫片。当该目录没有激活任何版本时，mise 会回退到 `PATH` 上的下一个 `node`，而在 Nub 运行内部那就是 Nub 自己的 `node`。Nub 会检测这种回交，并使用垫片之后的 `node`；如果没有，则按名称报告该垫片。
 
 ## `nub node install`
 
-*现在*将版本提供到缓存中，而非在下次 `nub <file>` 时。用例是在设置步骤中预热 CI 缓存（[GitHub Action](/docs/setup-nub) 为你做这件事），或在你离线前获取 Node。
+现在将版本提供到缓存中，而不是等到下次运行。用它预热 CI 缓存（[GitHub Action](/docs/deployment/github-action) 会这样做），或在离线前获取 Node。
 
 ```bash
 nub node install {{NODE_MAJOR}}          # 最新 {{NODE_MAJOR}}.x
-nub node install lts         # 最新 LTS 线
+nub node install 22.13       # 最新 22.13.x
 nub node install 20.11.0     # 精确版本
+nub node install lts         # 最新 LTS 线；也可 lts/<codename>
+nub node install latest      # 最新发布
 nub node install 20 22       # 同时多个
+nub node install             # 项目的固定项
 ```
 
-别名和范围以与固定相同的方式解析——`lts`、`latest`、`lts/<codename>`、裸主版本（`{{NODE_MAJOR}}`）或 `major.minor`（`22.13`），或精确版本。无参数时，`nub node install` 读取你项目的固定并提供它：
-
-```bash
-# 安装 .node-version / .nvmrc / engines.node 命名的版本
-nub node install
-```
-
-已在缓存中的版本是无操作；已在 `PATH` 上的版本（系统安装、`nvm`、`fnm`、…）被报告并**跳过**而非重新下载。
+缓存中已有的版本是无操作。已存在于 `PATH` 上的版本（来自系统安装或其他版本管理器）会被跳过：
 
 ```console
 $ nub node install {{NODE_VERSION}}
@@ -93,48 +100,43 @@ Node {{NODE_VERSION}} is already available on PATH — skipped
 
 ## `nub node ls`
 
-列出 Nub 缓存中的版本，最新在前。你当前目录解析到的版本被标记。
+列出 Nub 缓存中的版本，最新在前，并标记当前目录解析到的那个版本。由 `nvm`、`fnm` 或系统安装的版本不会列出。
 
 ```console
 $ nub node ls
- {{NODE_VERSION}}
+→ {{NODE_VERSION}}
   22.13.0
   20.11.0
 ```
 
-只显示 Nub 自身的下载缓存——`ls` 不枚举你的 `nvm` / `fnm` / 系统安装。`→` 标记仅在解析版本是 Nub 已缓存的一个时出现。
-
 ## `nub node uninstall`
 
-通过删除缓存版本回收磁盘。Nub 防止删除你当前目录解析到的版本。
+从 Nub 的缓存中删除一个版本。Nub 拒绝移除当前目录正在运行的缓存副本。在没有固定项且 `PATH` 上没有 `node` 时，仍可移除最新的缓存版本。
 
 ```console
 $ nub node uninstall 20.11.0
 Removed Node 20.11.0 from the cache
 ```
 
-与 `ls` 一样，这仅对 Nub 的缓存操作。
-
 ## `nub node pin`
 
-为项目写入 `.node-version`，使该树中后续每个 `nub` 使用它。这是手动创建固定文件的显式形式。
+写入 `.node-version`，使项目中后续每个 `nub` 都使用该版本。
 
 ```console
 $ nub node pin {{NODE_MAJOR}}
 pinned Node {{NODE_MAJOR}} → /path/to/project/.node-version
 ```
 
-一些有意为之的行为：
+- **位置** — 项目根目录（最近的 `package.json` 目录），在 monorepo 中则是工作区根目录，无论你从哪里运行。
+- **已有文件** — 有 `.nvmrc` 且无 `.node-version` 的项目会就地更新其 `.nvmrc`。
+- **devEngines** — 在 `devEngines.runtime` 中有 `node` 条目的项目会更新该条目的 `version`，因为它优先于固定文件。它接受版本或范围，不接受别名。
+- **规范** — 原样写入，包括 `lts` 之类的别名，不访问网络。
 
-- **固定项目，不是子目录。** 从项目内任何位置运行，文件落在项目根目录——最近的 `package.json` 目录——而非你当前的子文件夹。
-- **在工作区中，固定整个仓库。** Node 版本是仓库的属性，不是一个包的，所以在 monorepo 中固定写入工作区根目录。
-- **编辑你已有的固定文件。** 如果项目带 `.nvmrc` 但无 `.node-version`，`pin` 原地更新 `.nvmrc`。
-
-无论你给什么规范都原样写入——包括像 `lts` 的别名——且 `pin` 离线工作。`.node-version` 文件是工具中性的约定（`nvm`、`fnm`、`volta`、`asdf` 都读取它），所以固定可移植到你的其他工具。
+其他版本管理器（包括 `nvm`、`fnm`、Volta 和 `asdf`）也会读取 `.node-version`。
 
 ## `nub node which`
 
-解析这里运行哪个 Node 以及它位于何处。二进制路径到 stdout；`» resolved from <source>` 说明到 stderr，所以它从不污染捕获值。
+打印当前目录运行的 Node。路径输出到 stdout，解析来源输出到 stderr，因此捕获到的值只有路径。
 
 ```console
 $ nub node which
@@ -142,51 +144,44 @@ $ nub node which
 » resolved from .node-version ({{NODE_VERSION}})
 ```
 
-stdout/stderr 分离意味着 `nub node which` 在 shell 中可组合——捕获路径，说明不进入变量：
+像 `lts/*` 这样的别名固定项会基于上次 `nub node install` 的发布索引解析，因此版本缓存后，`which` 和每次运行都可离线工作。
 
-```console
-$ NODE=$(nub node which)
-» resolved from .node-version ({{NODE_VERSION}})
-$ echo "$NODE"
-/Users/you/.nvm/versions/node/v{{NODE_VERSION}}/bin/node
-```
+裸 `nub node` 打印包含版本、路径和解析来源的状态块，或说明为何没有解析到版本。两个命令都不下载，因此运行时会获取 Node 的地方，`which` 会报错。
 
-无固定时说明读取 `» resolved from node on PATH`。裸 `nub node` 改为打印状态块——版本、路径和解析来源在不同行上。
+## `nub node shim`
 
-## nub node shim
-
-使 `node` 自身通过 Nub 解析，所以没有安装 Node 的机器也能运行 `node`。这是全新安装的故事：`brew install nub`（或 curl 脚本）、`nub node shim`，现在裸 `node file.js` 工作——Nub 解析正确版本，缺失时提供它，并运行它。
+让 `node` 本身通过 Nub 解析，这样未安装 Node 的机器也能运行 `node file.js`。安装 Nub 后，一条命令即可设置：
 
 ```console
 $ nub node shim
-node shim in /Users/you/.nub/node-shim (created)
-  `node` now resolves through nub (version management only — no augmentation; run `nub` for that)
-  added /Users/you/.nub/node-shim to PATH in /Users/you/.zshrc
+node shim in /Users/you/.local/share/nub/node-shim (created)
+  the shimmed `node` runs through nub (version management only — no
+  augmentation; run `nub` for that)
+  added /Users/you/.local/share/nub/node-shim to PATH in /Users/you/.zshrc
   restart your shell, or run: source /Users/you/.zshrc
 ```
 
-垫片的 `node` 运行原生 Node，不变。它解析和提供版本——[上方优先级](#version-precedence)——但不添加其他任何东西：无 TypeScript、无注入全局变量、无自动 `.env`。裸 `node` 行为像 `node`；`nub` 是添加运行时功能的。所以 `node app.ts` 按原生 Node 的方式做类型剥离，而 `nub app.ts` 转译并运行它。
+经垫片的 `node` 按[上方的优先级](#版本优先级)解析和提供版本，不添加其他内容。因此 `node app.ts` 像原生 Node 一样进行类型剥离，而 `nub app.ts` 会转译它。
 
-这是可选且可逆的，与 [`nub pm shim`](/docs/pm-shim) 形态相同。它在 `~/.nub/node-shim` 中安装 `node` 链接并将该目录添加到你的 PATH；因为那在前方，你稍后安装的 Node（`brew install node`）被遮蔽直到你取消垫片。在 `nub upgrade` 后重新运行 `nub node shim` 重新链接。
+链接位于 `$XDG_DATA_HOME/nub/node-shim`，未设置该变量时位于 `~/.local/share/nub/node-shim`。该目录位于 PATH 最前面，因此你之后安装的 Node 会被遮蔽，直到取消垫片。在 `nub upgrade` 后重新运行 `nub node shim`。传递 `--no-modify-path` 可不修改 shell 配置文件，传递 `--modify-path` 可再次编辑它。Nub 会在重新运行时记住该选择。
 
 ```console
 $ nub node unshim
-removed /Users/you/.nub/node-shim
+removed /Users/you/.local/share/nub/node-shim
   PATH: removed the node-shim block from /Users/you/.zshrc
 ```
 
 ## 镜像和代理
 
-Node 下载遵守 `HTTP(S)_PROXY` 和 `NO_PROXY`，TLS 拦截的企业 CA 通过系统信任存储开箱即用。要从内部镜像而非 nodejs.org 获取 Node，设置标准环境变量或 pnpm 使用的 `.npmrc` 键——Nub 两者都读取，无 Nub 特定配置：
+Node 下载使用 `HTTP(S)_PROXY`、`NO_PROXY` 和系统信任存储。要从内部镜像获取 Node，设置 `NODEJS_ORG_MIRROR` 环境变量或 pnpm 的 `.npmrc` 键（在项目或用户文件中）：
 
-```ini
-# .npmrc（项目或 ~）
+```ini title=".npmrc"
 node-mirror:release=https://artifactory.corp.example/node/
 ```
 
-`NODEJS_ORG_MIRROR` 环境变量（nvm/n 约定）优先于 `.npmrc` 键。镜像也用于 musl 构建——在 Alpine 上指向一个携带 `unofficial-builds` 布局的镜像。
+环境变量优先于 `.npmrc` 键。在 Alpine 上，将镜像指向带有 musl 的 `unofficial-builds` 布局的镜像。
 
 ## 相关
 
-- [运行文件](/docs/runtime#node-version-resolution) — 提供如何在正常 `nub <file>` 运行期间触发。
+- [运行文件](/docs/runtime#node-版本解析) — 正常 `nub <file>` 运行期间如何触发提供。
 - [FAQ](/docs/faq) — 支持的 Node 下限和兼容性。

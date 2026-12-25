@@ -1,0 +1,168 @@
+---
+title: AWS Lambda
+description: 加上 AWS Lambda Web Adapter，从 Lambda 容器镜像运行 Nub HTTP 服务器。
+---
+
+AWS Lambda 从 ECR 运行容器镜像。把 [AWS Lambda Web Adapter](https://github.com/aws/aws-lambda-web-adapter) 加入官方 Nub 镜像，让 Lambda 事件到达应用的 HTTP 端口。
+
+## Dockerfile
+
+```dockerfile title="Dockerfile"
+FROM public.ecr.aws/awsguru/aws-lambda-adapter:1.0.1 AS lambda-adapter
+FROM ghcr.io/nubjs/nub:{{NUB_VERSION}}
+
+COPY --from=lambda-adapter /lambda-adapter /opt/extensions/lambda-adapter
+COPY --chown=node:node package.json package-lock.json ./
+RUN nub ci
+
+COPY --chown=node:node . .
+ENV PORT=8080
+EXPOSE 8080
+CMD ["nub", "run", "start"]
+```
+
+把 `package-lock.json` 换成项目已有的锁文件。适配器只在 Lambda 内激活，因此在本地 Docker 下同一个镜像作为普通 HTTP 服务器运行。
+
+## HTTP 端点
+
+启动脚本的服务器必须监听 `0.0.0.0:8080`，并在就绪路径上应答：
+
+```ts title="server.ts"
+import { createServer } from "node:http";
+
+const port = Number(process.env.PORT || 8080);
+
+createServer((request, response) => {
+  response.writeHead(200, { "content-type": "application/json" });
+  response.end(JSON.stringify({ alive: true, runtime: "nub-on-node" }));
+}).listen(port, "0.0.0.0");
+```
+
+## 部署
+
+部署会把镜像推送到 ECR、基于它创建函数，并为函数提供公网 URL。
+
+### 构建并推送
+
+[Lambda 每个函数只接受一种架构](https://docs.aws.amazon.com/lambda/latest/dg/images-create.html)。构建 `linux/amd64` 并关闭 provenance，让 ECR 收到 Lambda 期望的镜像清单：
+
+```bash
+export AWS_REGION=us-east-1
+export ECR_REPOSITORY=nub-lambda-app
+export AWS_ACCOUNT_ID=$(aws sts get-caller-identity \
+  --query Account --output text)
+export ECR_REGISTRY="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+export ECR_IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY:latest"
+
+aws ecr create-repository \
+  --repository-name "$ECR_REPOSITORY" \
+  --region "$AWS_REGION"
+
+aws ecr get-login-password --region "$AWS_REGION" \
+  | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+
+docker buildx build \
+  --platform linux/amd64 \
+  --provenance=false \
+  --load \
+  -t "$ECR_IMAGE" \
+  .
+docker push "$ECR_IMAGE"
+```
+
+仓库已存在时跳过 `create-repository`。
+
+<Callout>
+阅读 docs.aws.amazon.com 上推送镜像到 ECR 的[完整文档](https://docs.aws.amazon.com/AmazonECR/latest/userguide/docker-push-ecr-image.html)。
+</Callout>
+
+### 创建函数
+
+创建一个 Lambda 可以代入的执行角色。这个示例只附加 Lambda 的托管日志策略；应用权限请另行添加：
+
+```bash
+export LAMBDA_FUNCTION=nub-lambda-app
+export LAMBDA_ROLE=nub-lambda-app-role
+
+cat > lambda-trust-policy.json <<'JSON'
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": { "Service": "lambda.amazonaws.com" },
+    "Action": "sts:AssumeRole"
+  }]
+}
+JSON
+
+ROLE_ARN=$(aws iam create-role \
+  --role-name "$LAMBDA_ROLE" \
+  --assume-role-policy-document file://lambda-trust-policy.json \
+  --query Role.Arn \
+  --output text)
+
+BASIC_EXECUTION=service-role/AWSLambdaBasicExecutionRole
+aws iam attach-role-policy \
+  --role-name "$LAMBDA_ROLE" \
+  --policy-arn "arn:aws:iam::aws:policy/$BASIC_EXECUTION"
+
+sleep 10  # 等待新角色传播后再让 Lambda 代入
+```
+
+在同一区域从镜像创建函数，然后等待它变为 active：
+
+```bash
+aws lambda create-function \
+  --function-name "$LAMBDA_FUNCTION" \
+  --package-type Image \
+  --code "ImageUri=$ECR_IMAGE" \
+  --role "$ROLE_ARN" \
+  --architectures x86_64 \
+  --timeout 30 \
+  --memory-size 512 \
+  --environment 'Variables={AWS_LWA_PORT=8080}' \
+  --region "$AWS_REGION"
+
+aws lambda wait function-active-v2 \
+  --function-name "$LAMBDA_FUNCTION" \
+  --region "$AWS_REGION"
+```
+
+### Function URL
+
+认证类型为 **NONE** 的 [Function URL](https://docs.aws.amazon.com/lambda/latest/dg/urls-configuration.html) 是公开的。从 CLI 创建新的 Function URL 需要以下两个权限：
+
+```bash
+FUNCTION_URL=$(aws lambda create-function-url-config \
+  --function-name "$LAMBDA_FUNCTION" \
+  --auth-type NONE \
+  --invoke-mode BUFFERED \
+  --region "$AWS_REGION" \
+  --query FunctionUrl \
+  --output text)
+
+aws lambda add-permission \
+  --function-name "$LAMBDA_FUNCTION" \
+  --statement-id FunctionURLAllowPublicAccess \
+  --action lambda:InvokeFunctionUrl \
+  --principal '*' \
+  --function-url-auth-type NONE \
+  --region "$AWS_REGION"
+
+aws lambda add-permission \
+  --function-name "$LAMBDA_FUNCTION" \
+  --statement-id FunctionURLInvokeAllowPublicAccess \
+  --action lambda:InvokeFunction \
+  --principal '*' \
+  --invoked-via-function-url \
+  --region "$AWS_REGION"
+
+curl --fail "${FUNCTION_URL}alive"
+# {"alive":true,"runtime":"nub-on-node"}
+```
+
+如果 AWS CLI 不识别 `--invoked-via-function-url`，请升级它。调用方需要认证时，用 `AWS_IAM` 代替 `NONE`。
+
+## 预构建镜像
+
+GitHub Actions 工作流可以先通过 setup action 运行测试再构建镜像。从 CI 部署仍然需要 AWS 认证、ECR 登录，并通过 AWS 自己的 action 或 CLI 更新 Lambda。

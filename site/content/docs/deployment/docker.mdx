@@ -1,0 +1,95 @@
+---
+title: Docker
+description: 官方 Nub Docker 镜像，以及如何将 Nub 添加到你自己的镜像。镜像在官方 Node 基础镜像上安装 Nub。
+---
+
+官方镜像基于官方 `node` 基础镜像并在其上安装 Nub，因此 `node`、`npm` 和 `nub` 都可用：
+
+```dockerfile title="Dockerfile"
+FROM ghcr.io/nubjs/nub:{{NUB_VERSION}}
+
+COPY --chown=node:node package.json package-lock.json ./
+RUN nub ci
+
+COPY --chown=node:node . .
+CMD ["nub", "run", "start"]
+```
+
+把 `package-lock.json` 换成项目已有的锁文件。在复制源码之前先复制清单文件可以让安装层保持缓存，而 `.dockerignore` 应排除 `node_modules`、`.git` 和本地的 `.env` 文件。
+
+## 官方镜像
+
+两个变体，均基于当前 Node 发布线，以 digest 固定并发布到 `linux/amd64` 和 `linux/arm64`：
+
+| 标签 | 基础 | libc |
+|---|---|---|
+| `latest`、`<version>`、`slim`、`<version>-slim` | `node:26-slim` | glibc |
+| `alpine`、`<version>-alpine` | `node:26-alpine` | musl |
+
+镜像以非 root 的 `node` 用户（uid 1000）运行。请用 `--chown=node:node` 复制项目，因为裸 `COPY . .` 会创建 root 拥有的文件，`nub install` 无法在其旁写入。
+
+入口点会把任何非命令的参数传给 `nub`，因此可以直接运行 TypeScript 文件：
+
+```bash
+docker run --rm -v "$PWD:/app" ghcr.io/nubjs/nub script.ts
+```
+
+当绑定挂载的目录需要接受 `nub install` 的写入时，请用 `--user "$(id -u)"` 运行，使文件带上你的主机所有权。
+
+## 你自己的镜像
+
+在现有的 `node` 基础镜像上，用 npm 安装 Nub。npm 会选择对应平台的二进制文件，包括 Alpine 上的 musl 构建。
+
+```dockerfile title="Dockerfile"
+FROM node:{{NODE_MAJOR}}-slim
+RUN npm install -g @nubjs/nub
+```
+
+在 Alpine 上，为原生插件添加 `libgcc` 和 `libstdc++`：
+
+```dockerfile title="Dockerfile"
+FROM node:{{NODE_MAJOR}}-alpine
+RUN apk add --no-cache libgcc libstdc++ && npm install -g @nubjs/nub
+```
+
+## Web 服务
+
+容器平台会把流量发送到 `PORT` 指定的端口。请让服务器绑定 `0.0.0.0`，而不是 `127.0.0.1`：
+
+```ts title="server.ts"
+import { createServer } from "node:http";
+
+const port = Number(process.env.PORT || 8080);
+
+createServer((request, response) => {
+  response.writeHead(200, { "content-type": "application/json" });
+  response.end(JSON.stringify({ alive: true, runtime: "nub-on-node" }));
+}).listen(port, "0.0.0.0");
+```
+
+[部署指南](/docs/deployment) 介绍了各平台的端口和健康检查设置。
+
+## 多阶段构建
+
+在构建阶段用 `nub ci` 安装。它会写入自包含的 `node_modules`，在 `COPY --from` 到最终阶段后仍然可用。普通的 `nub install` 会从机器全局存储链接包，而最终阶段并没有该存储。
+
+构建不再需要其余依赖后，`--prod` 标志（或 `-P`）会基于同一个锁文件只保留 `dependencies` 重新链接目录树：
+
+```dockerfile title="Dockerfile"
+FROM ghcr.io/nubjs/nub:{{NUB_VERSION}} AS build
+COPY --chown=node:node package.json package-lock.json ./
+RUN nub ci
+COPY --chown=node:node . .
+RUN nub run build
+RUN nub ci --prod  # 在下一阶段复制之前移除 devDependencies
+
+FROM ghcr.io/nubjs/nub:{{NUB_VERSION}}
+COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=build --chown=node:node /app/dist ./dist
+COPY --from=build --chown=node:node /app/package.json ./package.json
+CMD ["nub", "run", "start"]
+```
+
+<Callout>
+在 docs.docker.com 上阅读[完整文档](https://docs.docker.com/build/building/multi-stage/)。
+</Callout>

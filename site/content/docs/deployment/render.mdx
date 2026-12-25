@@ -1,0 +1,117 @@
+---
+title: Render
+description: 使用 Render 的 Docker 运行时与官方 Nub 镜像部署 Nub Web 服务。
+---
+
+Render 可以[构建仓库里的 Dockerfile](https://render.com/docs/docker)，也可以拉取预构建镜像。Docker 运行时让 Nub 在安装、构建脚本和运行中的服务里都可用。
+
+## Dockerfile
+
+```dockerfile title="Dockerfile"
+FROM ghcr.io/nubjs/nub:{{NUB_VERSION}}
+
+COPY --chown=node:node package.json package-lock.json ./
+RUN nub ci
+
+COPY --chown=node:node . .
+CMD ["nub", "run", "start"]
+```
+
+把 `package-lock.json` 换成项目已有的锁文件。除非 **Docker Command** 设置覆盖，Render 会运行 Dockerfile 的 `CMD`。
+
+## HTTP 端点
+
+启动脚本的服务器必须在 `PORT` 上监听 `0.0.0.0`。Render 的默认端口是 `10000`，读取 `PORT` 同时也能覆盖自定义值：
+
+```ts title="server.ts"
+import { createServer } from "node:http";
+
+const port = Number(process.env.PORT || 10000);
+
+createServer((request, response) => {
+  response.writeHead(200, { "content-type": "application/json" });
+  response.end(JSON.stringify({ alive: true, runtime: "nub-on-node" }));
+}).listen(port, "0.0.0.0");
+```
+
+## 部署
+
+从控制台、Render CLI 或 `render.yaml` Blueprint 部署。
+
+### 控制台
+
+1. 选择 **New → Web Service** 并连接仓库。
+2. 把 **Language** 设为 **Docker**。
+3. 根目录 `Dockerfile` 时 **Dockerfile Path** 留空。
+4. 把 **Health Check Path** 设为 `/alive`。
+5. 创建服务并在其 `*.onrender.com` URL 上请求 `/alive`。
+
+### CLI
+
+认证 Render CLI，然后创建同样的仓库绑定服务：
+
+```bash
+render login
+render workspace set WORKSPACE_ID
+render services create \
+  --name nub-app \
+  --type web_service \
+  --repo https://github.com/OWNER/REPOSITORY \
+  --branch main \
+  --runtime docker \
+  --plan free \
+  --region oregon \
+  --health-check-path /alive \
+  --confirm \
+  --output json
+
+SERVICE_URL=$(render services --output json \
+  | jq -r '.[] | select(.service.name == "nub-app")
+                 | .service.serviceDetails.url')
+curl --fail "$SERVICE_URL/alive"
+# {"alive":true,"runtime":"nub-on-node"}
+```
+
+<Callout>
+阅读 render.com 上 CLI 的[完整文档](https://render.com/docs/cli)。
+</Callout>
+
+### Blueprint
+
+仓库中的 `render.yaml` 声明同样的服务：
+
+```yaml title="render.yaml"
+services:
+  - type: web
+    name: nub-app
+    runtime: docker
+    plan: free          # 省略则使用工作区的默认付费方案
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /alive
+```
+
+<Callout>
+阅读 render.com 上 Blueprint 规范的[完整文档](https://render.com/docs/blueprint-spec)。
+</Callout>
+
+## 预构建镜像
+
+选择 **Existing Image** 来部署发布到 GHCR 的镜像，而不是在 Render 上构建。私有镜像需要在 Render 工作区配置镜像仓库凭据。由镜像支撑的服务不会随源码提交重新部署，因此在 GitHub Actions 发布新镜像后需要手动触发重新部署。
+
+从 CLI 创建时，用镜像代替仓库：
+
+```bash
+render services create \
+  --name nub-app \
+  --type web_service \
+  --image ghcr.io/OWNER/nub-app:COMMIT_SHA \
+  --plan free \
+  --region oregon \
+  --health-check-path /alive \
+  --confirm \
+  --output json
+```
+
+<Callout>
+阅读 render.com 上部署镜像的[完整文档](https://render.com/docs/deploying-an-image)。
+</Callout>

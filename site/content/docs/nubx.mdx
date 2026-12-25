@@ -1,0 +1,137 @@
+---
+title: bin 运行器
+description: 按名称运行 CLI——项目已安装时运行项目自己的副本，未安装时从 registry 获取，且在 CI 中从不静默获取。
+---
+
+按名称运行 CLI，无论项目是否已安装它：
+
+```bash
+nubx eslint . --fix        # 已安装——运行本地副本
+nubx vitest run --coverage
+nubx cowsay "hi"           # 未安装——提示获取
+```
+
+解析优先本地。Nub 从当前目录向上遍历到工作区根目录的 `node_modules/.bin`，直接运行匹配项，不访问网络，包装器中也没有 Node 进程。只有本地未命中时才会访问 registry。
+
+<Bench
+  label="调度本地安装的 CLI · 50 次运行"
+  accent="sky"
+  max={201}
+  rows={[
+    { cmd: 'nub exec', ms: 11.6, us: true, label: '与 bun x 持平' },
+    { cmd: 'bun x', ms: 10.6 },
+    { cmd: 'pnpm exec', ms: 175, ratio: 15 },
+    { cmd: 'npm exec', ms: 201, ratio: 17 },
+  ]}
+  source="https://github.com/nubjs/nub/tree/main/tests/bench/bin-runner"
+/>
+
+在 Yarn Plug'n'Play 项目中，bin 通过 `pnpapi` 解析，与 `yarn exec` 一致。参见[模块解析](/docs/runtime/resolution#yarn-plugnplay)。
+
+## 参数
+
+工具名称之后的所有内容都会传给工具。无需 `--` 分隔符。
+
+```bash
+nubx eslint . --fix --max-warnings 0
+```
+
+## Registry 获取
+
+与 `npx` 不同，`nubx` 在下载前会询问。首次获取工具时会提示，同意后运行该工具，并记住答案：
+
+```console
+$ nubx cowsay "Hello"
+The cowsay bin is not installed locally.
+Install and run from the remote registry?
+  ● Yes
+  ○ No
+  ○ Never (don't ask me again)
+```
+
+固定版本（`nubx cowsay@1.5.0`）会被无限期记住。浮动版本（`nubx cowsay`，跟踪 `latest`）会在一天后再次询问，因此已发布新代码的工具会在运行前再次询问。
+
+在终端之外无人可问，因此获取会失败。这涵盖 CI 以及任何 stdin 不是终端的运行：
+
+```console
+$ nubx cowsay "hi"          # 在 CI 中
+nubx: refusing to download cowsay in CI.
+  A CI job should declare the tool as a dependency, or pass -y to fetch it.
+```
+
+获取的包会经过 Nub 的安装解析器，因此适用[冷却窗口](/docs/install#冷却窗口)，且生命周期脚本会被跳过。
+
+### `-y`
+
+`-y` 标志（`--yes`）预先同意。它会跳过首次运行提示，并允许在 CI 中获取。
+
+```bash
+nubx -y cowsay "hi"
+```
+
+### `exec.implicitDlx`
+
+回答**从不**会在全局设置文件 `~/.config/nub/nub.jsonc` 中记录 `exec.implicitDlx`。此后本地未命中会直接停止，而不再提供下载。通过 [`nub dlx`](#nub-dlx) 或 `nubx -y` 的显式获取仍会运行。
+
+恢复提示：
+
+```bash
+nub config set exec.implicitDlx prompt
+```
+
+全局 `nub.jsonc` 中的 [`dlx`](/docs/config#dlx) 块设置相同的策略：
+
+```jsonc title="~/.config/nub/nub.jsonc"
+{
+  // ...
+  "dlx": {
+    // 不进行隐式的 nubx registry 获取；显式的 nub dlx 仍会运行
+    "consent": "never"
+  }
+}
+```
+
+## `--node`
+
+`--node` 标志在关闭运行时增强的情况下运行工具；完整约定参见[运行时概览](/docs/runtime#--node)。解析和 registry 获取仍会运行。
+
+```bash
+nubx --node prisma generate
+```
+
+## `nub exec`
+
+`nubx` 的本地部分单独使用：相同的 `node_modules/.bin` 遍历，从不访问 registry。没有匹配项时，它会打印安装提示并以 127 退出。
+
+```bash
+nub exec eslint . --fix
+nub exec --node tsc --noEmit   # 关闭增强
+```
+
+它接受与 `nub run` 相同的工作区标志，例如 [`--filter`](/docs/run#--filter)、`-r` 和 `--parallel`。
+
+## `nub dlx`
+
+从 registry 获取包并运行其 bin。输入命令即表示同意，因此 `nub dlx` 从不提示，并可在 CI 中运行。
+
+```bash
+nub dlx create-vite my-app
+nub x create-vite my-app                       # 短别名，与 bunx 一致
+nub dlx -p @angular/cli ng new my-app          # bin 名称不同
+nub dlx -p cowsay -c 'cowsay hi | tr a-z A-Z'  # 单行命令，bin 位于 PATH
+nub dlx --node prisma generate                 # 关闭增强
+```
+
+项目中已安装的无版本名称会运行本地副本。带版本的规范（如 `cowsay@1.5.0`）或 `-p` 始终会获取。标志与 `pnpm dlx` 一致；在 pnpm.io 上参见[完整文档](https://pnpm.io/cli/dlx)。
+
+获取与 `nubx` 共享持久缓存，并获得与安装相同的保护：
+
+- **生命周期脚本会被跳过。** 使用 `--allow-build=<pkg>` 批准某个脚本，这与 [`nub install`](/docs/install) 使用的白名单相同。
+- **适用冷却窗口。** 解析出的版本必须早于 `minimumReleaseAge`（默认 24 小时）。当最新发布处于窗口内时，Nub 会运行通过窗口的最新发布并说明这一点。参见[冷却窗口](/docs/install#冷却窗口)。
+
+## 相关
+
+- [脚本运行器](/docs/run) — `nub run`，感知工作区的 `package.json` 脚本运行器。
+- [运行文件](/docs/runtime) — TypeScript 优先的文件执行。
+- [监听模式](/docs/watch) — 变更时重启。
+- [模块解析](/docs/runtime/resolution) — 解析器，包括 Yarn Plug'n'Play。

@@ -1,0 +1,134 @@
+---
+title: 统一运行器
+description: 无需安装 Nub 二进制文件，在普通 Node 上运行 TypeScript —— 一个小巧的 npm 包，提供 run 命令以及给自行派生 Node 的工具使用的预加载钩子。
+---
+
+独立运行器以普通 npm 包的形式把 Nub 的 TypeScript 运行时放到原生 Node 上。它约 5 MB，不包含包管理器、registry 客户端或任何网络代码。
+
+```sh
+npm install --save-dev @nubjs/runner
+nubr app.ts
+```
+
+当你无法安装 Nub 二进制文件，或者某处 `node` 调用被其他工具固定时使用它。其他场景下，[`nub app.ts`](/docs/runtime) 会给你同样的转译器与解析器，外加填充的 Web API、`.env` 加载和 Node 版本供给。
+
+## Node 标志
+
+Node 在启动时读取的标志放在文件之前：
+
+```sh
+nubr --inspect app.ts
+nubr --max-old-space-size=4096 app.ts
+```
+
+这些标志作用于文件运行。要把 Node 标志传给脚本，请写进脚本自身的命令行。
+
+## 脚本
+
+同一个命令也能运行 `package.json` 中的脚本，因此项目无需改变任何人的调用方式就能采用运行器：
+
+```json title="package.json"
+{
+  "scripts": {
+    "dev": "nubr src/index.ts",
+    "build": "nubr build.ts --minify"
+  }
+}
+```
+
+```sh
+nubr dev              # 运行 "dev" 脚本
+nubr build -- --watch # 额外参数传给脚本
+```
+
+脚本通过与 npm 相同的 shell 运行，`node_modules/.bin` 在路径上，并遵守 `pre`/`post` 钩子。脚本启动的每个 Node 进程都会继承 TypeScript 支持。
+
+## 已安装的 bin
+
+既不是文件也不是脚本的名字会对照 `node_modules/.bin` 解析，因此已安装的工具也能带着 TypeScript 支持运行：
+
+```sh
+nubr vitest run
+nubr tsc --noEmit
+nubr prettier --write .
+```
+
+bin 获得与脚本相同的环境。不会从 registry 获取任何东西。
+
+名字按以下顺序解析：
+
+1. 文件
+2. 脚本
+3. bin
+
+脚本优先于同名的 bin，与 npm 一致，因为脚本通常包装它所命名的 bin。
+
+## Node 预加载
+
+测试运行器、框架 CLI 或部署脚本可能自行启动 `node`。把这个包注册为预加载，这些进程也能获得 TypeScript 支持：
+
+```sh
+node --import @nubjs/runner app.ts      # ESM 钩子 + CJS require()
+node --require @nubjs/runner app.ts     # 同上，作为 CJS 预加载
+node --import @nubjs/runner/esm app.ts  # 仅 ESM 钩子
+
+# 会派生 node 的工具
+NODE_OPTIONS="--import @nubjs/runner" vitest
+```
+
+```json title="package.json"
+{
+  "scripts": {
+    "test": "mocha --import @nubjs/runner 'test/**/*.test.ts'"
+  }
+}
+```
+
+## 特性
+
+这个包注册与 `nub` 命令相同的解析与转译钩子，但不包含其填充、全局变量或 `.env` 加载：
+
+- 完整 TypeScript —— `enum`、`namespace`、参数属性、`emitDecoratorMetadata` 装饰器 —— 不只是 Node 内置类型擦除接受的可擦除子集
+- 使用自动运行时的 JSX / TSX
+- 编辑器风格的解析 —— 无扩展名导入、`.js → .ts` 重写、`tsconfig.json#paths`
+- 数据文件导入 —— `.yaml`、`.toml`、`.json5`、`.jsonc`、`.txt`，以及 `with { type: "text" }`
+- 比当前 Node 更新的语法，例如 `using`，由转译器降级
+- 每个转译文件都带内联 source map
+
+对 `.ts` 文件的 `import` 和 `require()` 都能工作。Worker 线程会自动继承这些钩子，因为 Node 会把 `--import` 向下传递。`node_modules` 下的依赖永远不会被转译。运行器无法完整读取的 `tsconfig.json` 会中止运行，与 `nub` 下一致。
+
+模块格式遵循 Node 的规则：`.cts` 文件是 CommonJS，`.mts` 文件是 ES 模块。设置了 `"module": "commonjs"` 的 tsconfig 会把 `.ts` 文件当作 CommonJS 运行，[与 `nub` 下相同](/docs/runtime/typescript#commonjs-输出)。
+
+## 不通过 npm 安装
+
+`nub` 二进制文件同样响应 `nubr`。Nub 安装器会把该命令放到你的 `PATH` 上，无需 npm 步骤，并在没有 Node 时自动提供 Node：
+
+```sh
+curl -fsSL https://nubjs.com/install.sh | bash   # macOS / Linux
+irm https://nubjs.com/install.ps1 | iex           # Windows (PowerShell)
+```
+
+两种安装运行的是同一个运行器，因此文件在两者下行为一致。
+
+## Docker
+
+在容器里，请获取你要部署的平台而不是构建所在的平台。Distroless 发布自己的一组 Node 主版本，落后于最新的 Node 发行版，所以选它提供的版本：
+
+```dockerfile title="Dockerfile"
+FROM node:24-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --os=linux --cpu=x64 --libc=glibc
+
+FROM gcr.io/distroless/nodejs24-debian12
+WORKDIR /app
+COPY --from=build /app/node_modules ./node_modules
+COPY . .
+CMD ["--import", "@nubjs/runner", "server.ts"]
+```
+
+## Node 支持
+
+Node 18.19 及更新版本。在 Node 22.15+ 上钩子通过 `module.registerHooks()` 在线程内同步注册；更早的版本则通过 `module.register()` 运行在 Node 的加载器 worker 中。在 Node 20.19 之前，以及 Node 21 和 22.0 上，`--require` 形式无法在 `"type": "module"` 包之外运行 ES 模块入口，那里请使用 `--import`。
+
+平台二进制文件以 `optionalDependencies`（`@nubjs/runner-*`）形式发布，覆盖 macOS、Linux（glibc 与 musl）和 Windows 的 x64 与 arm64。

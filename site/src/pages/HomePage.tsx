@@ -896,12 +896,12 @@ function NubxBand() {
 
 /* ------------------------------------------------------------ Compatibility */
 
-/* Source: tests/cross-runtime/results.json, using Deno's Node-compat corpus (colinhacks/node_test @ node-25.8.1). Rates = runtime_pass / node_pass. */
+/* Source: tests/cross-runtime/results.json `scores.denoExclusions`, using Node 26.7.0's own test tree (tests/node-suite at v26.7.0) with Deno's directory set and config skips applied. Rate = the share of the tests real Node passes that this runtime ALSO passes, so numerator and denominator come from the same set. */
 const COMPAT = [
-  { name: 'Node 25.8', rate: 100, tests: '4,368 / 4,368', us: false, dim: false },
-  { name: 'Nub', rate: 98.8, tests: '4,315 / 4,368', us: true, dim: false },
-  { name: 'Deno 2.8', rate: 77.4, tests: '3,380 / 4,368', us: false, dim: true },
-  { name: 'Bun 1.3.14', rate: 40.5, tests: '1,770 / 4,368', us: false, dim: true },
+  { name: 'Node 26.7', rate: 100, tests: '4,690 / 4,690', us: false, dim: false },
+  { name: 'Nub', rate: 98.4, tests: '4,613 / 4,690', us: true, dim: false },
+  { name: 'Deno 2.9', rate: 72.4, tests: '3,397 / 4,690', us: false, dim: true },
+  { name: 'Bun 1.4', rate: 68.5, tests: '3,214 / 4,690', us: false, dim: true },
 ];
 
 function Compatibility() {
@@ -951,7 +951,7 @@ function Compatibility() {
           })}
         </div>
         <p className="mx-auto mt-6 max-w-lg text-center text-sm leading-relaxed text-fd-muted-foreground">
-          Deno 的 Node 兼容性测试集，对照原生 Node 评分。Nub 的失败来自自动启用实验性功能和加载原生插件。<br/>
+          在 Deno 的兼容性视角下运行 Node 26.7 自带的测试集，对照原生 Node 评分。Nub 未通过的 77 项大多在断言 Nub 自己安装的机制（权限模型、模块加载钩子、测试运行器、编译缓存）或受预加载影响的堆栈与输出快照。<br/>
           <a
             href="https://github.com/nubjs/nub/tree/main/tests/cross-runtime"
             target="_blank"
@@ -1010,19 +1010,19 @@ const PM_MATRIX: { field: ReactNode; cells: Record<(typeof PM_COLUMNS)[number], 
   },
   {
     field: <><Mono>catalog:</Mono></>,
-    cells: { npm: 'no', pnpm: 'yes', yarn: 'no', bun: 'yes', nub: 'yes' },
+    cells: { npm: 'no', pnpm: 'yes', yarn: 'yes', bun: 'yes', nub: 'yes' },
   },
   {
     field: <><Mono>packageExtensions</Mono></>,
     cells: { npm: 'no', pnpm: 'yes', yarn: 'yes', bun: 'no', nub: 'yes' },
   },
   {
-    field: <><Mono>allowBuilds</Mono></>,
-    cells: { npm: 'no', pnpm: 'yes', yarn: 'no', bun: 'no', nub: 'yes' },
+    field: <><Mono>allowScripts</Mono></>,
+    cells: { npm: 'yes', pnpm: 'no', yarn: 'no', bun: 'no', nub: 'yes' },
   },
   {
     field: <><Mono>trustedDependencies</Mono></>,
-    cells: { npm: 'no', pnpm: 'no', yarn: 'no', bun: 'yes', nub: 'yes' },
+    cells: { npm: 'no', pnpm: 'no', yarn: 'no', bun: 'yes', nub: 'no' },
   },
   {
     field: <><Mono>.npmrc</Mono></>,
@@ -1161,29 +1161,33 @@ function HypermanagerBand() {
             }
             visual={
               <div className="nub-code-panel rounded-xl border p-6">
-                {/* Source: tests/bench/install/results/warm-tanstack-start-20260706-115125.json (TanStack Start, 313 deps), warm + frozen + offline, node_modules wiped between runs; hyperfine, 12 timed runs. Lowest-contention of 3 back-to-back runs (all committed); ratios are load-robust, absolute wall-clock is contention-affected and understates nub. */}
+                {/* Source: `large` fixture (1168 packages, 81398 files), warm + frozen + offline, node_modules wiped between runs; hyperfine, 25 runs / 6 warmup, near-idle ubuntu-latest CI. Linux is the honest shared primitive: bun and nub's hoisted mode both link with per-file hardlinks there (macOS forces both onto clonefile). The hoisted row is bun's exact layout + syscall — the same-regime bar; the default row adds the O(packages) GVS relink. bun 1.3.14, pnpm 10.34.4, npm on Node 24. */}
                 <p className="nub-code-muted mb-5 font-mono text-[0.7rem] uppercase tracking-[0.14em]">
-                  warm frozen install · TanStack Start · 313 deps · macOS
+                  warm frozen install · 1168 packages · Linux
                 </p>
                 <BenchBars
                   accent="pink"
-                  max={5316}
+                  max={12945}
                   unit="ms"
                   rows={[
-                    { cmd: 'nub', ms: 171, us: true },
-                    { cmd: 'bun', ms: 686, ratio: 4.0 },
-                    { cmd: 'pnpm', ms: 3193, ratio: 18.7 },
-                    { cmd: 'npm', ms: 5316, ratio: 31.1 },
+                    { cmd: 'nub', ms: 346, us: true },
+                    { cmd: 'nub (hoisted)', ms: 1461, ratio: 4.2 },
+                    { cmd: 'bun', ms: 1896, ratio: 5.5 },
+                    { cmd: 'pnpm', ms: 3453, ratio: 10 },
+                    { cmd: 'npm', ms: 12945, ratio: 37.4 },
                   ]}
                 />
-                <a
-                  href="https://github.com/nubjs/nub/blob/main/tests/bench/install/README.md"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="nub-code-link nub-code-muted mt-3 inline-block py-1.5 font-mono text-[0.7rem] uppercase tracking-[0.14em] underline decoration-dotted underline-offset-4"
-                >
-                  查看方法论 →
-                </a>
+                <p className="nub-code-muted mt-4 font-mono text-[0.7rem] uppercase tracking-[0.14em]">
+                  ubuntu-latest · hyperfine, 25 runs ·{' '}
+                  <a
+                    href="https://github.com/nubjs/nub/blob/main/tests/bench/install/README.md"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="nub-code-link underline decoration-dotted underline-offset-4"
+                  >
+                    查看方法论 →
+                  </a>
+                </p>
               </div>
             }
           />
@@ -1357,8 +1361,8 @@ function Footer() {
             title="工具包"
             links={[
               ['文件运行器', '/docs/runtime'],
-              ['运行器', '/docs/runner'],
-              ['脚本运行器', '/docs/runner/run'],
+              ['脚本运行器', '/docs/run'],
+              ['bin 运行器', '/docs/nubx'],
               ['包管理器', '/docs/pm'],
               ['版本管理器', '/docs/node'],
               ['监听模式', '/docs/watch'],

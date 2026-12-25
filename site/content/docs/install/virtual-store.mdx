@@ -1,51 +1,310 @@
 ---
-title: 虚拟存储
-description: Nub 默认链接一个隔离的、符号链接的虚拟存储。选择普通的扁平 node_modules——npm 的布局——用于单个命令或整个项目，并查看每个包管理器自身的布局配置如何映射到它。
+title: 存储和布局
+description: Nub 如何安排 node_modules 以及它在磁盘上保存包的位置——共享虚拟存储、扁平与项目本地布局、存储和缓存位置，以及空间回收。
 ---
 
-每次安装默认链接一个**隔离虚拟存储**：直接依赖位于 `node_modules` 顶层，传递依赖链接到每机器存储中，未声明的（幻影）依赖失败而非意外解析。要获得普通的扁平 `node_modules`——npm 的布局，没有虚拟存储——在 `.npmrc` 中设置一行：
+默认情况下，Nub 在每台机器上只链接每个包版本一次，链接到共享虚拟存储中，而每个项目的 `node_modules` 以符号链接指向它。直接依赖位于顶层，未声明的（幻影）导入会失败，而不是意外解析。
 
-```ini
-# .npmrc — 整个项目的扁平、npm 风格 node_modules
+```text
+my-app/
+└── node_modules/
+    ├── ms     →  ~/.cache/nub/pm/store/…/ms@2.1.3
+    └── react  →  ~/.cache/nub/pm/store/…/react@19.2.0
+```
+
+## 布局
+
+默认在每个现任者下都是隔离布局。两个 `.npmrc` 设置可以改变它：
+
+```ini title=".npmrc"
+# 保留隔离布局，但把存储放进项目内部
+enableGlobalVirtualStore=false
+
+# 扁平的、npm 风格的树，没有虚拟存储
 node-linker=hoisted
 ```
 
-单次命令相同，无需触碰配置：
+同样的选择对应 `nub.jsonc` 中的 [`linker`](/docs/config#installlinker) 字段：`global-virtual-store` 为共享存储（默认），`isolated` 为项目本地存储，`hoisted` 为扁平树。
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "install": {
+    "linker": "isolated"
+  }
+}
+```
+
+### 扁平布局
+
+没有虚拟存储的扁平 `node_modules` 是 npm 的布局。它适合依赖幻影依赖的项目。在 `.npmrc` 中设置 `node-linker=hoisted`，或为单条命令传入该标志：
 
 ```bash
 nub install --node-linker hoisted
 ```
 
-这在每个现任包管理器下都工作——npm、pnpm、Yarn、Bun 和 Nub 身份项目——因为 `node-linker` 是 Nub 从 `.npmrc` 读取的中性键，无论哪个包管理器拥有项目。文件仍通过 reflink 或 hardlink 从全局内容存储物化，所以扁平树几乎不增加磁盘开销。
+无论现任者是谁，Nub 都从 `.npmrc` 读取 `node-linker`。文件仍通过 reflink 或硬链接来自全局内容存储，因此扁平树只多占很少磁盘。
 
-<Callout title="node-linker 是布局，不是提升模式">
-`node-linker` 设置选择布局：`isolated`（默认符号链接树）或 `hoisted`（扁平）。它与 `hoist`、`shamefully-hoist` 和 `public-hoist-pattern` 无关，这些在隔离布局*内部*将包提升到顶层。要扁平化树，使用 `node-linker`——提升模式保持虚拟存储不变。
+<Callout title="布局与提升模式">
+`node-linker` 设置决定布局。`hoist`、`shamefully-hoist` 和 `public-hoist-pattern` 是独立的设置：它们在隔离布局内部把包提升到顶层，并保留虚拟存储。
 </Callout>
 
-## 按包管理器
+### 共享存储与每项目存储
 
-每个包管理器有自己的扁平布局配置。Nub 遵守承载真实意图的那些建议，对其余的回退到中性 `node-linker` 键：
+在 CI 之外，虚拟存储跨项目共享：一个包版本在每台机器上物化一次，每个项目都链接到它。链接指向项目外部，因此复制到另一台机器的 `node_modules` 无法解析。
 
-| 现任者 | 其自身的扁平布局配置 | 在 Nub 下 |
-|---|---|---|
-| **pnpm** | `.npmrc` 中的 `node-linker=hoisted`，或 `pnpm-workspace.yaml` 中的 `nodeLinker: hoisted` | 遵守——扁平树，无虚拟存储 |
-| **npm** | `install-strategy=hoisted` | 忽略——它是 npm 的默认值，所以不承载信号；设置 `node-linker=hoisted` |
-| **Yarn** | `.yarnrc.yml` 中的 `nodeLinker: node-modules` | 不作为布局请求读取；设置 `node-linker=hoisted` |
-| **Bun** | 无——Bun 总是扁平物化 | 设置 `node-linker=hoisted` |
-| **Nub** | `node-linker=hoisted` | 遵守——扁平树，无虚拟存储 |
+在 CI 中以及 `nub ci` 下，每个项目在 `node_modules/.store/` 获得自己的虚拟存储，包含真实目录和相对链接。该树在 Docker `COPY --from` 到新镜像后仍然可用。为任何安装强制启用：
 
-Nub 将包管理器兼容性限定到锁文件和依赖解析；安装*布局*是其自身的轴，默认为虚拟存储。所以现任者的布局配置仅在它是显式的、明确的选择时关闭虚拟存储——pnpm 的 `node-linker`，手动设置。中性 `node-linker=hoisted` 是唯一到处适用的杠杆。
-
-## 扁平 vs 项目本地
-
-两个设置关闭默认的不同部分，原因不同——按需选择：
-
-```ini
-# 扁平、npm 风格树 — 完全没有虚拟存储
-node-linker=hoisted
-
-# 保持隔离布局，但将存储移到项目内部
+```ini title=".npmrc"
 enableGlobalVirtualStore=false
 ```
 
-`enableGlobalVirtualStore=false` 形式保持隔离及其幻影依赖保护；它只将存储从共享的每机器位置重定位到项目内部的 `node_modules/.store/`。这使树自包含——它在 Docker `COPY --from` 到新镜像时存活，共享存储不存在的地方。Nub 已在 CI 和 `nub ci` 下自动这样做，所以你很少手动设置。参见[存储和磁盘布局](/docs/install#store-and-disk-layout)了解共享 vs 项目本地存储的完整说明。
+项目本地存储与 pnpm 的 `node_modules/.pnpm/` 形态相同，但两者不共享，因此在这两个工具间交替会重新链接树。
+
+<Callout>
+在 pnpm.io 阅读[完整文档](https://pnpm.io/settings/node-modules#enableglobalvirtualstore)。
+</Callout>
+
+### 弹出
+
+某些包和工具在依赖的真实路径位于项目外部时会出问题。Nub 检测它们，只把这些包移入项目，树的其余部分保持共享：
+
+| 出问题的情形 | 示例 | Nub 的处理 |
+|---|---|---|
+| 包导入它从未声明的后端 | `@hookform/resolvers/zod` 访问你的 `zod` | 将该适配器物化到项目中 |
+| 包在自身旁边写入生成代码 | Prisma 的 postinstall 运行 `prisma generate` | 物化该包，使 `generate` 留在项目本地 |
+| 包的依赖被覆盖为本地副本 | `overrides` 将 `is-number` 指向 `file:./vendor/is-number` | 物化依赖它的包，使其能访问该副本 |
+| 按真实路径解析的打包器或资源服务器 | Next.js；裸 React Native 和 SDK 56 之前的 Expo 中的 Metro | 给项目一个自包含的存储 |
+| 按允许列表门控真实路径访问的开发服务器 | Vite；Remix 3 的资源服务器 | 写入两者都会读取的 `node_modules/.modules.yaml`——无需改配置 |
+
+在 `.npmrc` 或 `nub.jsonc` 中添加你自己的包：
+
+```ini title=".npmrc"
+# 只要出现，就让整个项目使用自己的存储的包
+disableGlobalVirtualStoreForPackages=my-bundler   # 逗号分隔
+```
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "install": {
+    "linker": {
+      "strategy": "global-virtual-store",
+      // 以真实目录写入项目
+      "eject": ["electron", "@company/native-*"]
+    }
+  }
+}
+```
+
+### 提升与路径
+
+其余布局设置沿用 pnpm 的，在 `.npmrc` 中设置：
+
+```ini title=".npmrc"
+hoist-pattern=lodash
+public-hoist-pattern=@types/*
+shamefully-hoist=true
+hoist-workspace-packages=false
+hoisting-limits=workspaces
+modules-dir=vendor_modules
+virtual-store-dir=.store
+```
+
+<Callout>
+在 pnpm.io 阅读[完整文档](https://pnpm.io/settings/node-modules)。
+</Callout>
+
+在 `nub.jsonc` 中，[`publicHoist`](/docs/config#installpublichoist) 把包提升到项目的顶层 `node_modules`，供 TypeScript 这类会在那里查找 `@types/*` 的工具使用。在 `isolated` 策略下，`hoist` 选项填充位于 `node_modules/.store/node_modules/` 的隐藏回退树，当依赖导入它从未声明的东西时会走到那里：
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "install": {
+    "publicHoist": ["@types/*"],
+    "linker": {
+      "strategy": "isolated",
+      "hoist": ["*eslint*", "@types/*"]  // true、false 或模式列表
+    }
+  }
+}
+```
+
+`hoist` 选项只在 `isolated` 下有效，`eject` 只在 `global-virtual-store` 下有效。在另一种策略下指定其中之一会报错。
+
+## 磁盘位置
+
+Nub 把包文件和下载缓存放在项目之外的以下目录中。
+
+### 内容存储
+
+包文件按内容哈希去重，存放在全局存储 `$XDG_DATA_HOME/nub/store/v1/`（默认 `~/.local/share/nub/store/v1/`）。给定的包版本在磁盘上只有一份，跨项目共享。
+
+```console
+$ nub store path
+/Users/you/.local/share/nub/store/v1
+```
+
+文件通过 APFS 和 btrfs 上的 reflink、ext4 上的硬链接，或作为回退的复制到达 `node_modules`。
+
+### 重定位存储
+
+存储位置由 `store-dir` 设置决定。用 `nub config set` 持久设置，它会写入项目的配置：
+
+```console
+$ nub config set store-dir /srv/nub-store
+set store-dir=/srv/nub-store (/home/you/app/.npmrc)
+$ nub store path
+/srv/nub-store/v1
+```
+
+对于单次运行（例如 CI 任务或测试沙箱），使用环境变量：
+
+```console
+$ npm_config_store_dir=/tmp/scratch-store nub install
+```
+
+来源，优先级从高到低：
+
+- `npm_config_store_dir`（环境变量）
+- `pnpm-workspace.yaml` 中的 `storeDir`（pnpm 现任者）
+- 项目 `.npmrc` 中的 `store-dir`
+- 用户 `~/.npmrc` 中的 `store-dir`
+- `$XDG_DATA_HOME/nub/store/`（默认）
+
+Nub 会在配置的目录后附加 `v1/` 后缀。相对路径按项目根目录解析。
+
+### 缓存目录
+
+registry 元数据和共享虚拟存储位于 `$XDG_CACHE_HOME/nub/pm/` 的缓存中（默认 `~/.cache/nub/pm/`）。用 `cache-dir` 移动它，例如移到更快的卷或 CI 缓存挂载：
+
+```ini title=".npmrc"
+cache-dir=/mnt/fast/nub-cache
+```
+
+两个环境变量设置同样的东西，且都优先于文件：
+
+```bash
+# 中性——npm 和 pnpm 也会读取
+npm_config_cache_dir=/mnt/fast/nub-cache nub install
+# Nub 自己的拼写，优先于上面
+NUB_CACHE_DIR=/mnt/fast/nub-cache nub install
+```
+
+打印生效值：
+
+```console
+$ npm_config_cache_dir=/mnt/fast/nub-cache nub config get cache-dir
+/mnt/fast/nub-cache
+```
+
+让 `cache-dir` 与 `store-dir` 位于同一卷。共享虚拟存储从内容存储硬链接出去，而硬链接不能跨文件系统，因此分离会回退为逐文件复制，Nub 会发出警告。
+
+少数缓存始终位于平台默认位置：咨询数据库、引导的 `node-gyp`、git 克隆，以及 `nub link -g` 背后的 registry。
+
+### 离线安装
+
+当存储已持有每个包时，安装会从它重新链接，无需网络访问：
+
+```bash
+nub install                   # 存储拥有每个包时离线
+nub install --offline         # 强制离线
+nub install --prefer-offline  # 优先尝试缓存
+```
+
+当 Nub 为项目提供了 Node 时，原生插件构建也可以离线：Nub 从该 Node 填充 `node-gyp` 头文件缓存。在 Windows 上，`node-gyp` 仍会下载头文件，因为官方 Node 压缩包不包含它们。
+
+## 回收磁盘空间
+
+存储条目的键是其完整解析依赖图，所以一次升级会留下若干旧条目。用清理来移除它们：
+
+```bash
+nub store prune
+```
+
+```text
+Pruned 4 packages (0.1 MB) from the global virtual store
+Pruned 1 stale project record from the global virtual store registry
+Pruned 4 files (0.0 MB) from the store
+```
+
+清理会保留已注册项目仍直接或通过其他条目链接到的每个条目，并移除其余条目。每次安装都会注册其项目，包括报告无事可做的安装。目录已消失的已注册项目不再计入，清理会丢弃其记录。传入 `--dry-run` 只打印计划而不移除任何内容，或 `--dry-run --json` 输出 JSON。
+
+提取树缓存（链接器克隆到项目中的每个包副本）保留 30 天。第一次发现条目未被引用的清理会报告它，只有 30 天后的清理才会移除它。需要该条目的安装会清除保留。
+
+```text
+Holding 30029 entries of the extracted-tree cache unreferenced for 30 days
+before removal. Install in any project that still needs them and they are
+kept.
+```
+
+如果完全没有已注册项目，清理会跳过该缓存：
+
+```text
+No projects are registered against the store; skipping the extracted-tree
+cache. Run an install in each project you want kept, then prune again.
+```
+
+副作用缓存（`side-effects-cache`，默认开启）按 Node 主版本保存每个构建过的包，以便后续安装跳过构建。清理会移除 30 天内未被保存或恢复的条目，并报告保留多少。现有项目保留其副本，未来安装会在需要时重新构建；释放的空间是上限，因为项目之间可能在磁盘上共享字节：
+
+```text
+Pruned 1 entry (up to 9.9 MB) from the side-effects cache
+```
+
+## 基于 GYP 的原生构建
+
+一些用 node-gyp 编译原生代码的包在隔离布局下构建失败。触发条件是 `binding.gyp` 将另一个包列为 GYP 构建文件依赖：
+
+```json title="binding.gyp"
+{
+  "targets": [
+    {
+      "dependencies": ["<!(node -p \"require('node-addon-api').gyp\")"]
+    }
+  ]
+}
+```
+
+当这种引用指向包目录外部时，GYP 解析它时会比目标少一层，在任何非扁平 `node_modules` 中都是如此。构建要么因 Python `FileNotFoundError`（指出某个 `.target.mk` 路径）失败，要么在预期树旁边写入一棵重复的树。将该项目以扁平方式安装：
+
+```bash
+nub install --node-linker hoisted
+```
+
+## 工作原理
+
+共享布局依赖两个机制：彼此链接的存储条目，以及扫描包从未声明的导入。
+
+### 每个包一个符号链接
+
+每个存储条目保存一个包版本的真实文件，以及指向其已声明依赖的符号链接，项目的 `node_modules` 将每个包直接符号链接进存储。由此得到两个特性：
+
+- **热安装随包数量而非文件数量扩展。** 链接一个项目只需每个包一个符号链接，而不是每个文件一次硬链接或复制。
+- **存储是密封的。** Node 在加载前会把符号链接解析为真实路径，因此存储中的代码从自己的条目内部解析导入：只有其已声明的依赖，别无其他。
+
+广泛使用的包会导入幻影依赖，即它们从未声明的包，而密封的存储会破坏它们。博客文章[我们如何构建快 5 倍的包管理器](https://nubjs.com/blog/unblocking-the-global-virtual-store)讲述了这段历史。
+
+### 幻影检测
+
+每个 tarball 进入存储时，Nub 用 [Oxc](https://oxc.rs) 解析该版本发布的代码。它从包的 `exports`、`main` 和 `bin` 入口遍历模块图，并将每个静态、无保护的导入与已声明的依赖进行比对。每个判定按内容指纹在整台机器上缓存。
+
+在链接时，被标记的包会被弹出：以真实文件硬链接进项目，使其解析遍历经过项目，Nub 会在那里链接未声明的目标。所有传递导入该被标记包的内容都会随之弹出，使该包从单一路径加载。树的其余部分保持符号链接。需要整个项目本地存储的工具链列在[弹出](#弹出)下。
+
+## 性能
+
+基准测试是 1,168 个包的树的热重装：存储已填充、锁文件存在、运行之间删除 `node_modules`。
+
+<Bench
+  label="热安装 · 1168 个包 · Linux (ubuntu-latest)"
+  source="https://github.com/nubjs/nub/tree/main/tests/bench/install"
+  accent="pink"
+  max={12945}
+  caption="hyperfine，25 次运行 / 6 次预热，近乎空闲的 ubuntu-latest runner · bun 1.3.14、pnpm 10.34.4、Node 24 上的 npm。"
+  rows={[
+    { cmd: 'nub install', ms: 346, us: true },
+    { cmd: 'nub install --node-linker hoisted', ms: 1461, ratio: 4.2 },
+    { cmd: 'bun install', ms: 1896, ratio: 5.5 },
+    { cmd: 'pnpm install', ms: 3453, ratio: 10 },
+    { cmd: 'npm ci', ms: 12945, ratio: 37.4 },
+  ]}
+/>

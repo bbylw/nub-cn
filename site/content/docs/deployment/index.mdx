@@ -1,0 +1,111 @@
+---
+title: 部署
+description: 通过 GitHub Actions、官方容器镜像，或托管构建器使用的安装脚本与 npm 包来部署 Nub 项目。
+---
+
+按你的平台暴露的部署路径来选择：
+
+1. **GitHub Actions** —— 使用 [`nubjs/setup-nub@v0`](/docs/deployment/github-action) 安装 Nub、提供项目的 Node 并缓存存储。
+2. **容器** —— 使用 [`ghcr.io/nubjs/nub`](/docs/deployment/docker) 作为基础镜像。它包含 `linux/amd64` 与 `linux/arm64` 的 Node 和 Nub。
+3. **托管构建器** —— 用[安装脚本](/docs#安装脚本)安装 Nub，或在平台接管安装步骤时把 `@nubjs/nub` 添加为 devDependency。
+
+| 平台 | 部署路径 | Nub 运行在哪里 |
+| --- | --- | --- |
+| [Vercel](/docs/deployment/vercel) | 安装脚本或 devDependency | 安装与构建；Vercel Functions 仍使用 Vercel 的 Node 运行时 |
+| [Cloudflare](/docs/deployment/cloudflare) | Workers Builds 预装；Pages 用 devDependency | 仅构建；Workers 使用 Cloudflare 的运行时 |
+| [Railway](/docs/deployment/railway) | Dockerfile | 构建与运行时 |
+| [Render](/docs/deployment/render) | Dockerfile | 构建与运行时 |
+| [AWS Lambda](/docs/deployment/aws-lambda) | 带 Lambda Web Adapter 的 Dockerfile | 构建与运行时 |
+| [Google Cloud Run](/docs/deployment/google-cloud-run) | Dockerfile | 构建与运行时 |
+
+## 托管构建器
+
+从你的锁文件安装的托管构建器，在项目提供它之前找不到 Nub：
+
+```console
+sh: nub: not found
+```
+
+把 CLI 添加为 devDependency，并从 package 脚本中调用它：
+
+```json title="package.json"
+{
+  "devDependencies": {
+    "@nubjs/nub": "^{{NUB_VERSION}}"
+  },
+  "scripts": {
+    "build": "nubx vite build"
+  }
+}
+```
+
+每个包管理器都会把 `nub` 和 `nubx` 链接到 `node_modules/.bin`。Nub 启动器在运行时设置自己的可执行位，因此无需运行任何安装脚本。
+
+<Callout type="warn">
+  构建时请保持开发依赖启用。平台只安装生产依赖时，请使用安装脚本或 Dockerfile。
+</Callout>
+
+## 容器服务
+
+官方镜像以非 root 的 `node` 用户运行。Web 服务需要一个 Dockerfile，以及一个在提供商的 `PORT` 上监听 `0.0.0.0` 的服务器：
+
+```dockerfile title="Dockerfile"
+FROM ghcr.io/nubjs/nub:{{NUB_VERSION}}
+
+COPY --chown=node:node package.json package-lock.json ./
+RUN nub ci
+
+COPY --chown=node:node . .
+EXPOSE 8080
+CMD ["nub", "run", "start"]
+```
+
+把 `package-lock.json` 换成项目已有的锁文件；Nub 读取 npm、pnpm、Bun 和 Yarn 的锁文件。服务器与镜像变体见 [Docker](/docs/deployment/docker#web-服务)。
+
+## GitHub Actions 与镜像仓库
+
+setup action 为测试准备好 runner。随后标准的 Docker action 构建上面的 Dockerfile 并把镜像发布到 GHCR：
+
+```yaml title=".github/workflows/image.yml"
+name: Image
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: nubjs/setup-nub@v0
+      - run: nub ci
+      - run: nub run test
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
+```
+
+Railway 和 Render 可以直接从 GHCR 拉取镜像。AWS Lambda 需要 ECR，Google 推荐 Cloud Run 使用 Artifact Registry；各提供商页面分别介绍了自己的仓库。
+
+<Callout>
+阅读 docs.github.com 上关于容器仓库的[完整文档](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。
+</Callout>
+
+## Node 版本
+
+托管构建器自行选择 Node，Nub 运行在该版本上。请用平台读取的来源固定它，通常是 `.node-version`、`.nvmrc` 或 `package.json` 中的 `engines.node`。
+
+容器自带 Node。固定 Nub 镜像标签，并在升级 Nub 或 Node 时更新它。
+
+由 `.tool-versions` 驱动的环境可以通过 [mise](https://mise.jdx.dev) 安装 CLI：`mise use nub@latest` 会把 `nub`、`nubx` 和 `nubr` 放到 `PATH` 上。

@@ -1,35 +1,788 @@
 ---
 title: 包管理器
-description: Nub 自带安装器，具有 pnpm 形态的 CLI 和与项目已有工具的锁文件兼容性——npm、pnpm 和 Bun 往返，Yarn 只读。
+description: Nub 的安装引擎——影响依赖解析、安装时安全检查的命令、package.json 字段和设置，以及与 npm、pnpm、Bun 和 Yarn 项目的兼容性。
 ---
 
-Nub 有自己的安装引擎：它解析依赖图并链接 `node_modules`。使它成为新型包管理器的是它不强迫现有项目进入 Nub 专用格式——它读取*并*重写项目的原生锁文件，所以 npm、pnpm 和 Bun 干净往返，Yarn 只读消费。CLI 是 pnpm 形态的；引擎是内嵌的 [aube](https://github.com/jdx/aube) 引擎，作为库嵌入并由 Nub 自身的 CLI 驱动。
+Nub 有自己的安装引擎：它解析依赖图、写入锁文件并链接 `node_modules`。其 CLI 遵循 pnpm，因此动词和标志都是你已熟悉的那一套。
 
-Nub 从不询问你使用哪个包管理器——它[推断现任者](#兼容性)并镜像它。每个都有自己的页面涵盖锁文件保真度、配置接口和差距：[pnpm](/docs/install/pnpm)、[npm](/docs/install/npm)、[Bun](/docs/install/bun)、[Yarn](/docs/install/yarn)。
+```bash
+nub install               # 安装 package.json 声明的依赖
+nub add react react-dom   # 添加依赖
+nub update --latest       # 将范围移到最新发布
+nub dedupe                # 折叠重复版本
+```
 
-## 兼容性
+由 Nub 拥有的项目会得到 `nub.lock`。在已使用 npm、pnpm、Yarn 或 Bun 的仓库中，Nub 改用该工具的锁文件安装——见[锁文件兼容性](#锁文件兼容性)。
 
-在已使用 npm、pnpm、Yarn 或 Bun 的仓库中运行 Nub，它的行为就像*那个包管理器*一样——无迁移，无新文件。Nub 推断现任者，然后镜像它：相同锁文件格式、相同配置文件、相同清单字段。推断遍历一个优先级链：
+## CLI
 
-- **`packageManager`** — Corepack 标准
-- **`devEngines.packageManager`** — 对象或数组形式
-- **磁盘上的锁文件**
+每个命令接受 pnpm 的标志，拼写相同。
 
-在工作区中，链从任何成员运行：Nub 向上遍历到根目录，根目录携带声明和锁文件。两个不同管理器的锁文件，无声明，是硬错误。
+### `nub install`
+
+解析图并链接 `node_modules`：
+
+```bash
+nub install                      # 别名：nub i
+nub install --frozen-lockfile    # 锁文件过期时失败
+nub install -P                   # --prod / --production
+nub install -D                   # 仅开发
+nub install --node-linker hoisted
+nub ci                           # 从锁文件干净安装
+nub ci -P                        # 干净安装，不含 devDependencies
+```
+
+使用 `nub.lock`、`pnpm-lock.yaml` 或 `package-lock.json` 时，`file:` 包内部的依赖变更会在下一次安装时更新锁文件。在此之前冻结安装会失败，并且它们会拒绝不再匹配其记录校验和的 `file:` tarball（`bun.lock` 下也是如此）。固定到早于 11.28.7 的 pnpm 的项目在 `package.json` 变更后能通过冻结安装，与该 pnpm 的行为一致。
+
+接受的标志是 pnpm 的拼写：
+
+```bash
+--frozen-lockfile / --no-frozen-lockfile / --prefer-frozen-lockfile
+--fix-lockfile        # 重写锁文件，保留其固定版本
+--prod, -P            # 生产安装
+--dev, -D
+--ignore-scripts
+--pnpmfile <path>     # 运行此文件而不是项目的
+--global-pnpmfile <path>
+--ignore-pnpmfile
+--no-optional
+--offline / --prefer-offline
+--lockfile-only
+--force
+--node-linker
+--registry
+--dir, -C             # pnpm 的拼写，不是 npm 的 --prefix
+--reporter <name>     # default, append-only, silent
+--silent, -s          # --reporter=silent 的别名
+--loglevel <level>    # debug, info, warn, error, silent
+--os <os>             # 安装哪些平台的可选依赖
+--cpu <arch>
+--libc <libc>
+```
+
+像 `esbuild` 和 `rollup` 这样的包会以可选依赖的形式为每个平台提供一个预构建二进制文件，安装会挑选与当前机器匹配的那个。传入 `--os`、`--cpu` 或 `--libc` 来选择不同的平台，例如在 Mac 上构建 Linux 容器镜像时：
+
+```bash
+nub install --os linux --cpu x64        # Linux x64 二进制
+nub install --os linux                  # Linux 二进制，宿主机 CPU
+nub install --os current,linux          # 本机与 Linux
+nub install --os '*' --cpu '*'          # 所有平台变体
+```
+
+每个标志都可重复，并接受逗号分隔的列表。标志仅在该次运行中覆盖它所指定轴上的 `supportedArchitectures`。
+
+三个标志控制输出。它们都适用于每个安装族命令，可放在动词之前或之后：
+
+```bash
+nub install --silent                # -s：仅致命错误
+nub install --reporter=append-only  # 无实时进度，保留摘要
+nub install --loglevel error        # 隐藏警告
+```
+
+在工作区中，`install` 和 `ci` 接受与[脚本运行](/docs/run)相同的选择器标志：
+
+```bash
+--filter <sel>, -F        # pnpm 的选择器语法
+--recursive, -r           # 每个工作区包
+--filter-prod <sel>       # 选择器，仅生产依赖
+--include-workspace-root  # 将根包加入递归集合
+--fail-if-no-match        # 筛选器未选中任何包时报错
+```
+
+### `nub add`
+
+解析包、链接它，并将依赖写入 `package.json`：
+
+```bash
+nub add <pkg>                  # 别名：a
+nub add -D <pkg>               # --save-dev
+nub add -E <pkg>               # --save-exact（固定，无 ^）
+nub add -O <pkg>               # --save-optional
+nub add --save-peer <pkg>      # peer + dev 依赖（pnpm 对等）
+nub add --save-types <pkg>     # 同时保存其 @types/* 包
+nub add -g <pkg>               # 全局安装
+nub add -w <pkg>               # 写入工作区根
+nub add --save-catalog <pkg>   # 添加到工作区目录
+nub add --allow-build=<pkg>    # 预先批准其构建脚本
+nub add --allow-similar-name <pkg>  # 本次运行清除名称检查
+nub add --no-save <pkg>        # 链接但不持久化到 package.json
+nub add <pkg>@<version>        # 固定精确版本
+nub add <pkg>@<tag>            # 预发布保存精确版本，稳定标签保存 ^
+nub add <pkg>@<version> --lockfile-only  # 仅刷新锁文件
+```
+
+### `nub remove`
+
+从 `package.json` 删除依赖并重新链接 `node_modules`：
+
+```bash
+nub remove <pkg>           # rm / uninstall / un / uni
+nub remove -D <pkg>        # 仅从 devDependencies 移除
+nub remove -g <pkg>        # 移除全局包
+nub remove -w <pkg>        # 从工作区根移除
+```
+
+### `nub update`
+
+在范围内重新解析依赖，并将每个 `^`/`~` 范围提升到它解析出的版本。使用 `--latest` 时，它会把范围重写为最新发布。`catalog:` 依赖的范围会在定义它的目录中重写，因此使用该条目的每个项目一起移动：
+
+```bash
+nub update                 # up — 在范围内刷新所有依赖
+nub update <pkg>           # 更新单个依赖
+nub update <pkg>@<version> # 固定一个依赖，保留其 ^/~ 运算符
+nub update <pkg>@<tag>     # 将一个依赖移到 dist-tag，精确版本
+nub update -i              # --interactive：为每个包选择目标
+nub update -L              # --latest：越过清单范围
+nub update -E -L           # 将重写的范围固定为精确版本
+nub update -D              # 仅 devDependencies
+nub update -P              # 仅生产依赖
+nub update --lockfile-only # 刷新锁文件，不动 node_modules
+```
+
+在工作区中，`nub update` 作用于你运行它的项目，因此在工作区根目录运行时，它更新根自身的依赖，其他项目保持其锁定版本。要更新某个成员声明的包，用 `--filter` 选择该成员，或传入 `-r` 在所有拥有它的项目中更新：
+
+```bash
+nub --filter frontend update @sveltejs/kit
+nub update -r @sveltejs/kit
+```
+
+交互式选择器为每个过时的依赖显示一行：
+
+```text wide
+Choose dependency updates
+                                         keep             latest in range   latest
+  dependencies
+❯   @effect/opentelemetry@^4.0.0-beta.1  ■ 4.0.0-beta.90  □ 4.0.0-beta.100  □ 4.0.0-beta.100
+    chalk@^4.1.0                         ■ 4.1.0          □ 4.1.2           □ 5.6.2
+    react@^17.0.0                        ■ 17.0.1         □ 17.0.2          □ 19.2.8
+  devDependencies
+    typescript@~5.3.0                    ■ 5.3.2          □ 5.3.3           □ 7.0.2
+↑/↓ move · space/←/→ cycle · a cycle all · / filter · enter apply · esc cancel
+```
+
+- 空格、`←` 或 `→` 在行的当前版本、范围内的最新版本和 registry 的 `latest` 之间循环。
+- 默认不选中任何内容。Enter 只更新你改动的行。
+- 目标按 semver 影响着色。
+- 每个 spec 保持其风格：`^` 范围仍为 `^`，精确固定仍为精确。
+
+### `nub dedupe`
+
+将锁文件中的重复版本折叠为更少的、共享的解析：
+
+```bash
+nub dedupe          # 用去重后的解析重写锁文件
+nub dedupe --check  # CI：如果 dedupe 会改变任何内容则非零退出
+```
+
+### `nub import`
+
+将另一个包管理器的锁文件转换为 `pnpm-lock.yaml`，不安装：
+
+```bash
+nub import          # package-lock / yarn.lock / bun.lock → pnpm-lock
+nub import --force  # 覆盖现有的 pnpm-lock.yaml
+```
+
+### 其他命令
+
+pnpm 动词集合的其余部分：
+
+```text
+why          outdated      list, ls
+patch        patch-commit  patch-remove
+approve-builds  prune      rebuild
+fetch        link, unlink  audit
+licenses     bin           root
+store        config        pkg
+publish      pack          dlx          create
+```
+
+[包元管理器](/docs/pm) `nub pm` 是另一个工具。它获取并运行项目固定的确切 pnpm、npm 或 Yarn 版本，与 corepack 一样。
+
+## 全局安装
+
+传入 `-g` 会为用户而不是项目安装包，并将其可执行文件链接到你的 `PATH`：
+
+```bash
+nub add -g cowsay          # 或：nub install -g cowsay
+cowsay hello
+
+nub remove -g cowsay
+```
+
+| | 默认 | 用途 |
+| --- | --- | --- |
+| 可执行文件 | `~/.local/bin` | 与所有安装到那里的工具共享，并且在大多数系统上已在 `PATH` 中 |
+| 包 | `$XDG_DATA_HOME/nub/global` | Nub 自己的，位于内容存储旁边 |
+
+Nub 按以下顺序选择可执行文件目录：
+
+- `XDG_BIN_HOME`
+- `$XDG_DATA_HOME/../bin`
+- `~/.local/bin`
+
+用设置把它指向别处：
+
+```bash
+nub config set --global global-bin-dir ~/bin
+```
+
+运行 `nub bin -g` 打印正在使用的目录，`nub root -g` 打印包所在位置。
+
+### 配置 PATH
+
+大多数 Linux 发行版已将 `~/.local/bin` 加入 `PATH`；macOS 没有。当全局安装后该目录不在 `PATH` 中时，Nub 会把它添加到你的 shell profile 并说明这一点：
+
+```console
+$ nub add -g cowsay
+Linked 2 bins into /Users/you/.local/bin
+  PATH: added /Users/you/.local/bin to /Users/you/.zshrc
+  Restart your shell, or source that file, to pick it up.
+```
+
+Nub 会在 `# nub global bin` 标记下为 bash、zsh 和 fish 写入一次该行。当它无法写入 profile 时，会打印需要手动添加的行。
+
+### 名称冲突
+
+可执行文件目录是共享的，因此名称可能已被占用。Nub 只在条目由自己创建时才替换它；否则会保留你的文件并说明跳过了什么：
+
+```console
+$ nub add -g cowsay
+warning: not linking cowsay — /Users/you/.local/bin/cowsay already
+exists and was not created by this tool; remove it to link cowsay
+```
+
+## 解析
+
+解析决定每个包最终进入图中的版本。以下每个字段都位于 `package.json` 中。
+
+### `overrides`
+
+在整个图中强制某个包使用一个版本。选择器可以是裸名称、带范围的名称、直接依赖的路径、用于包下任意深度的嵌套对象，或 `$name` 以复用你自己依赖的范围。
+
+```json title="package.json"
+{
+  "overrides": {
+    "is-number": "7.0.0",
+    "is-number@^6.0.0": "7.0.0",
+    "is-odd>is-number": "7.0.0",
+    "mocha": { "semver": "7.7.0" },
+    "semver": "$semver"
+  }
+}
+```
+
+当多个选择器匹配同一个依赖时，只应用一个：先嵌套对象，再父路径，再最窄范围（任何范围都胜过裸名称），最后是首个声明的。在 pnpm、npm 或 Bun 项目中，优先级改为遵循该包管理器（对于 pnpm，以固定版本为准）。
+
+<Callout>
+在 pnpm.io 阅读[完整文档](https://pnpm.io/settings/dependency-resolution#overrides)。
+</Callout>
+
+### `resolutions`
+
+以 Yarn 的拼写表达相同的固定，使用相同的选择器。当两个字段都固定某个包时，`overrides` 胜出。
+
+```json title="package.json"
+{
+  "resolutions": {
+    "is-odd>is-number": "7.0.0"
+  }
+}
+```
+
+<Callout>
+在 yarnpkg.com 阅读[完整文档](https://yarnpkg.com/configuration/manifest#resolutions)。
+</Callout>
+
+### `packageExtensions`
+
+在解析时修补依赖自身的清单，向其 `dependencies`、`optionalDependencies`、`peerDependencies` 或 `peerDependenciesMeta` 添加内容。当已发布的包声明了不需要的 peer，或遗漏了需要的 peer 时使用它。扩展只添加缺失的内容，从不替换已声明的范围。
+
+```json title="package.json"
+{
+  "packageExtensions": {
+    "react-server-dom-webpack@19.2.7": {
+      "peerDependenciesMeta": {
+        "react": { "optional": true }
+      }
+    }
+  }
+}
+```
+
+<Callout>
+在 pnpm.io 阅读[完整文档](https://pnpm.io/settings/dependency-resolution#packageextensions)。
+</Callout>
+
+顶层字段在 Nub 拥有的项目中生效。pnpm 项目使用 `pnpm.packageExtensions`，Yarn 项目使用 `.yarnrc.yml` 中的 `packageExtensions`。
+
+Nub 还会应用一个内置的修复数据库，因此大多数未声明的依赖无需配置即可解析。它涵盖 Nub 的幻影检测器在 npm 上下载量最高的 10,000 个包中发现的内容，以及 Yarn 精选数据库中的每条规则。它作为 [@nubjs/extensions](https://www.npmjs.com/package/@nubjs/extensions) 单独发布，供其他工具读取。
+
+```ini title=".npmrc"
+# 完全按发布原样解析每个清单，不做修复
+ignore-compatibility-db=true
+```
+
+### `patchedDependencies`
+
+将补丁文件应用到包的内容，以名称和版本为键。`nub patch <pkg>@<version>` 打开包的可编辑副本，`nub patch-commit` 写入补丁和此条目。再次修补同一个包会从其已修补的文件开始，提交时会用所有变更重写补丁。不匹配任何已安装包的键会导致安装失败。
+
+```json title="package.json"
+{
+  "patchedDependencies": {
+    "is-odd@3.0.1": "patches/is-odd@3.0.1.patch"
+  }
+}
+```
+
+<Callout>
+在 pnpm.io 阅读[完整文档](https://pnpm.io/cli/patch#patcheddependencies)。
+</Callout>
+
+### `workspaces`
+
+Monorepo 成员 glob。成员之间通过 `workspace:` 说明符相互解析，而不是通过 registry。
+
+```json title="package.json"
+{
+  "workspaces": ["packages/*"]
+}
+```
+
+<Callout>
+在 docs.npmjs.com 阅读[完整文档](https://docs.npmjs.com/cli/v11/configuring-npm/package-json#workspaces)。
+</Callout>
+
+### `workspaces.catalog`
+
+为一个版本命名一次，让每个成员引用它。默认目录是 `catalog:`，具名目录是 `catalog:<name>`。引用未定义的条目会导致安装失败。
+
+```json title="package.json"
+{
+  "workspaces": {
+    "packages": ["packages/*"],
+    "catalog": { "react": "19.2.0" },
+    "catalogs": { "testing": { "vitest": "3.2.4" } }
+  }
+}
+```
+
+```json title="packages/app/package.json"
+{
+  "dependencies": { "react": "catalog:" },
+  "devDependencies": { "vitest": "catalog:testing" }
+}
+```
+
+<Callout>
+在 pnpm.io 阅读[完整文档](https://pnpm.io/catalogs)。`catalog:` 语法与 pnpm 的一致；定义位于 `package.json` 中，而不是 `pnpm-workspace.yaml`。
+</Callout>
+
+### `allowScripts`
+
+哪些依赖可以运行安装脚本——见[生命周期脚本](#生命周期脚本)。该字段在每个项目中都生效，无论项目由哪个工具拥有。registry 依赖以名称作为键，其他依赖以其完整说明符作为键，git 依赖还可以用其仓库作为键（见 [Git 依赖](#git-依赖)），并且 `false` 胜过任何允许：
+
+```json title="package.json"
+{
+  "allowScripts": {
+    "esbuild": true,
+    "sharp": false,
+    "buildy@file:buildy-1.0.0.tgz": true
+  }
+}
+```
+
+<Callout>
+npm 版本 12 也用同一字段门控其自身的安装脚本，因此一张映射同时覆盖两个工具。阅读 npm 的 [approve-scripts 文档](https://docs.npmjs.com/cli/v12/commands/npm-approve-scripts)。
+</Callout>
+
+### `dependenciesMeta`
+
+按依赖设置的标志。设置 `injected` 会硬拷贝工作区依赖而不是链接它，`built: false` 拒绝该包的安装脚本。
+
+```json title="package.json"
+{
+  "dependenciesMeta": {
+    "ui": { "injected": true },
+    "esbuild": { "built": false }
+  }
+}
+```
+
+<Callout>
+在 pnpm.io 阅读[完整文档](https://pnpm.io/package_json#dependenciesmeta)。
+</Callout>
+
+### `peerDependenciesMeta`
+
+将你自己的某个 peer 依赖标记为可选，这样未安装它的消费者不会得到错误。
+
+```json title="package.json"
+{
+  "peerDependencies": { "react": "^19.0.0" },
+  "peerDependenciesMeta": {
+    "react": { "optional": true }
+  }
+}
+```
+
+<Callout>
+在 pnpm.io 阅读[完整文档](https://pnpm.io/package_json#peerdependenciesmeta)。
+</Callout>
+
+### `allowedDeprecatedVersions`
+
+哪些已弃用版本可以解析而不发出警告，按包和范围指定。
+
+```json title="package.json"
+{
+  "allowedDeprecatedVersions": {
+    "request": "*",
+    "lodash": "<4.0.0"
+  }
+}
+```
+
+<Callout>
+在 pnpm.io 阅读[完整文档](https://pnpm.io/settings/dependency-resolution#alloweddeprecatedversions)。
+</Callout>
+
+### `engines`
+
+项目需要的 Node 和包管理器版本。Nub 会提供这里指定的 Node，`engineStrict` 决定不匹配时是警告还是失败。
+
+```json title="package.json"
+{
+  "engines": {
+    "node": ">=22.15"
+  }
+}
+```
+
+<Callout>
+在 pnpm.io 阅读[完整文档](https://pnpm.io/package_json#engines)。
+</Callout>
+
+## 设置
+
+registry、认证、peer 依赖行为和保存行为在每个项目中都来自 `.npmrc` 和 `npm_config_*` 环境变量。设置名称采用 pnpm 的：
+
+| 键 | 参考 |
+|---|---|
+| `resolutionMode` | [pnpm.io](https://pnpm.io/settings/other#resolutionmode) |
+| `autoInstallPeers` | [pnpm.io](https://pnpm.io/settings/peer-dependencies#autoinstallpeers) |
+| `strictPeerDependencies` | [pnpm.io](https://pnpm.io/settings/peer-dependencies#strictpeerdependencies) |
+| `dedupePeerDependents` | [pnpm.io](https://pnpm.io/settings/peer-dependencies#dedupepeerdependents) |
+| `resolvePeersFromWorkspaceRoot` | [pnpm.io](https://pnpm.io/settings/peer-dependencies#resolvepeersfromworkspaceroot) |
+| `linkWorkspacePackages` | [pnpm.io](https://pnpm.io/workspaces#linkworkspacepackages) |
+| `saveWorkspaceProtocol` | [pnpm.io](https://pnpm.io/workspaces#saveworkspaceprotocol) |
+| `savePrefix` | [pnpm.io](https://pnpm.io/settings/other#saveprefix) |
+| `saveExact` | [docs.npmjs.com](https://docs.npmjs.com/cli/v11/using-npm/config#save-exact) |
+| `saveTypes` | [pnpm.io](https://pnpm.io/settings/other#savetypes) |
+| `supportedArchitectures` | [pnpm.io](https://pnpm.io/settings/dependency-resolution#supportedarchitectures) |
+| `ignoredOptionalDependencies` | [pnpm.io](https://pnpm.io/settings/dependency-resolution#ignoredoptionaldependencies) |
+| `minimumReleaseAge` | [pnpm.io](https://pnpm.io/settings/dependency-resolution#minimumreleaseage) |
+| `minimumReleaseAgeExclude` | [pnpm.io](https://pnpm.io/settings/dependency-resolution#minimumreleaseageexclude) |
+| `engineStrict` | [pnpm.io](https://pnpm.io/settings/cli#enginestrict) |
+| `registries`、`namedRegistries` | [pnpm.io](https://pnpm.io/settings/dependency-resolution#registries) |
+
+Nub 自己的配置文件 `nub.jsonc` 增加了四个[安装字段](/docs/config#install)。布局字段 `linker` 和 `publicHoist` 在每个项目中都生效。冷却窗口字段 `minimumReleaseAge` 和 `minimumReleaseAgeExclude` 仅在 Nub 拥有项目时生效。
+
+## 布局
+
+默认的 `node_modules` 布局在每个现任者下都是隔离的：直接依赖位于顶层，其他一切从虚拟存储链接。依赖未声明（幻影）依赖的项目可以切换到 npm 的扁平布局：
+
+```ini title=".npmrc"
+node-linker=hoisted
+```
+
+`--node-linker hoisted` 标志为单条命令做同样的事，[`install.linker`](/docs/config#installlinker) 在 `nub.jsonc` 中设置它。当未声明的包在运行时解析失败时，Nub 的错误会指出它并指向此设置。
+
+[存储和布局](/docs/install/virtual-store)涵盖共享存储、提升设置，以及 Nub 在磁盘上保存包的位置。
+
+## 生命周期脚本
+
+依赖可以声明 `preinstall`、`install` 和 `postinstall` 脚本。Nub 默认拒绝它们，由你允许可以构建的包：
+
+```bash
+nub approve-builds                # 批准包，然后构建它们
+nub add --allow-build=<pkg> <pkg> # 添加时预先批准
+nub rebuild                       # 重新运行已批准的脚本
+nub install --ignore-scripts      # 跳过项目和依赖脚本
+```
+
+批准构建会在同一次调用中运行已批准包的脚本，与 pnpm 一样。无需再执行一次安装。
+
+许可来自任何项目中的 [`allowScripts`](#allowscripts) 字段。由其他包管理器拥有的项目也可以使用该工具自己的字段：
+
+- pnpm：`pnpm.onlyBuiltDependencies`、`pnpm.allowBuilds`
+- Bun：`trustedDependencies`
+
+`dangerouslyAllowAllBuilds=true` 运行每个构建脚本，除了被拒绝的。
+
+### 未批准的构建脚本
+
+遇到无人批准的构建脚本时，安装会以 `ERR_NUB_IGNORED_BUILDS` 失败，与 pnpm 一样。它最后才失败——此时 `node_modules` 已链接，已批准的构建和你项目自身的脚本都已运行，所以只剩下决定这一步：
+
+```console wide
+# 捕获：nub 0.9.7 开发构建，core-js@3.40.0 — 无 allowScripts 条目
+$ nub install
+dependencies:
++ core-js@3.40.0
+
+ERR_NUB_IGNORED_BUILDS
+
+  × Ignored build scripts: core-js@3.40.0
+  help: Run `nub approve-builds` to pick which dependencies may run their
+        build scripts, or set `strictDepBuilds=false` to install without them.
+```
+
+用 `nub approve-builds` 批准该包，或拒绝它以保持跳过：`nub approve-builds '!<pkg>'` 和 `nub add --allow-build='!<pkg>'` 都会记录 `false`。`--allow-build` 不会批准项目已拒绝的包；请改为修改该条目。要以警告而非失败跳过未批准的构建，在 `.npmrc` 中设置 `strictDepBuilds=false`。全局安装和 `nubx` 从不会因此失败。
+
+`nub rebuild <pkg>` 重新运行已批准包的构建。在那里指定包名并不会批准它。
+
+### Git 依赖
+
+从 git 安装的依赖是源码，而不是已发布的构建。当它有 `prepare` 脚本时，Nub 会在链接前构建它：安装检出内容自身的依赖、运行 `prepare`，并链接该包将发布的内容。该构建仅在 `allowScripts` 指定了该依赖的来源时运行，与 pnpm 一样：
+
+```json title="package.json"
+{
+  "allowScripts": {
+    "rimraf@git+https://github.com/isaacs/rimraf.git": true
+  }
+}
+```
+
+`<name>@git+<repository>` 键批准该仓库的每个提交，以 `#<commit>` 结尾的键只批准那个提交。裸包名永远不会批准 git 依赖。需要构建但未列出的 git 依赖会让安装以 `ERR_NUB_GIT_DEP_PREPARE_NOT_ALLOWED` 失败，该错误会打印需要添加的键。设为 `false` 的依赖以未构建方式安装，就像 `--ignore-scripts` 下的每个 git 依赖一样。
+
+### 你项目自身的钩子
+
+你自己 `package.json` 中的钩子无需批准。依赖链接后，它们会按 pnpm 的顺序在根和每个工作区成员中运行：
+
+```text
+preinstall → install → postinstall
+  → preprepare → prepare → postprepare
+```
+
+成员按依赖顺序运行，每个成员在其依赖的成员之后。根的 `preinstall` 最先运行，在任何解析之前，因此像 `npx only-allow pnpm` 这样的守卫可以中止安装。使用 `--filter` 时，只有根和选中的成员运行其钩子。
+
+| 命令 | 钩子 |
+| --- | --- |
+| `nub install`、裸 `nub update` | 全部六个 |
+| `nub install --prod` | `preinstall`、`install`、`postinstall` |
+| `nub remove <pkg>` | 包取消链接前运行 `preuninstall` 和 `uninstall`，之后运行 `postuninstall` |
+| 工作区中的 `nub add <pkg>` | 根和你添加到的项目中的 `preinstall`、`install`、`postinstall` |
+| 单个项目中的 `nub add <pkg>`、`nub update <pkg>`、`nub rebuild` | 无 |
+
+传入 `--ignore-scripts` 为单条命令跳过它们，或在 `.npmrc` 中禁用项目钩子和依赖构建：
+
+```ini title=".npmrc"
+ignore-scripts=true
+```
+
+用 `--ignore-scripts=false` 为单次运行覆盖它。
+
+### 构建失败
+
+构建失败会导致安装失败。例外是只能通过 `optionalDependencies` 到达的包：它的失败会被报告，安装继续进行，与 npm 和 pnpm 一样。
+
+```console
+# 捕获：nub 0.7.5，optfail@1.0.0 postinstall 退出 3，已设置 allowScripts
+$ nub install
+WARN optfail@1.0.0 is an optional dependency and failed to build;
+     continuing without it: lifecycle script postinstall failed for
+     optfail@1.0.0: script `postinstall` exited with code 3
+     code=WARN_NUB_OPTIONAL_BUILD_FAILED
+optionalDependencies:
++ optfail@1.0.0
+```
+
+任何东西通过普通依赖依赖的包都是必需的，即使另一个包以可选方式依赖它。警告只出现在运行了构建的那次安装上。运行 `nub rebuild <pkg>` 重试构建。
+
+### 默认信任下限
+
+一组精选的知名包（例如 `esbuild`）可以无需批准就构建。三个门必须同时成立：
+
+| 门 | 要求 |
+|---|---|
+| **registry 来源** | 从 registry 解析。Git、file、link、tarball 和 npm-alias 说明符从不合格。 |
+| **咨询审查** | [咨询检查](#咨询门)已针对此图运行，或图来自已检查过的锁文件（冻结安装、`nub ci`、队友的克隆）。 |
+| **冷却窗口** | 版本早于[冷却窗口](#冷却窗口)。未知发布时间会使新解析的版本无法通过该门；从现有锁文件保留的版本则通过。 |
+
+显式决定优先于下限：你批准的包始终构建，显式拒绝始终胜出。
+
+新解析或现有锁文件为下限提供所需的一切：
+
+```console
+# 捕获：nub 0.0.44，pnpm，esbuild@0.21.5 — 无 allowScripts 条目
+$ nub install
+WARN defaultTrust: running build scripts for esbuild@0.21.5  # ✓ gates ok
+dependencies:
++ esbuild@0.21.5
+```
+
+当某个门失败时，该包就像其他包一样成为[未批准的构建](#未批准的构建脚本)。将 `esbuild` 从很长的冷却窗口中豁免可以让它解析，但下限仍会检查窗口，因此它会失败关闭：
+
+```console wide
+# 捕获：nub 0.9.7 开发构建，esbuild@0.21.5，新解析 —
+# minimumReleaseAge=2000000, minimumReleaseAgeExclude=esbuild,@esbuild/*
+$ nub install
+dependencies:
++ esbuild@0.21.5  latest 0.28.2
+
+ERR_NUB_IGNORED_BUILDS
+
+  × Ignored build scripts: esbuild@0.21.5   # ❌ cooling gate closed
+  help: Run `nub approve-builds` to pick which dependencies may run their
+        build scripts, or set `strictDepBuilds=false` to install without them.
+```
+
+## 供应链检查
+
+当 Nub 解析新版本时应用三项检查：最小年龄、恶意软件咨询查询，以及发布证据的比较。
+
+### 冷却窗口
+
+registry 版本必须早于 `minimumReleaseAge`（默认 24 小时）发布，Nub 才会安装它。当范围内没有任何版本足够旧时，安装失败。
+
+添加包而不指定版本时，会解析到通过窗口的最新发布：
+
+```console
+$ nub add some-tool
++ some-tool@2.3.0  latest 2.4.0   # 2.4.0 仍在窗口内
+```
+
+`nub outdated` 命令遵循同样的规则，因此它从不提供窗口内的版本。
+
+两个标志为单条命令调整窗口：
+
+```console
+$ nub add some-tool
+ERR_NUB_NO_MATURE_MATCHING_VERSION       # ❌ 每个版本都太新
+
+$ nub add some-tool --minimum-release-age=0                 # 关闭，仅本次运行
+$ nub add some-tool --minimum-release-age=2h                # 或缩短它
+$ nub add some-tool --minimum-release-age-exclude=some-tool # 豁免一个
+```
+
+时长带单位（`s`、`m`、`h`、`d` 或 `w`），裸数字表示分钟，与 pnpm 一样。两个标志在所有会安装的命令上都有效，包括 [`nubx`](/docs/nubx)。
+
+排除标志在该次运行中替换已配置的 `minimumReleaseAgeExclude`，与 pnpm 一样。列出你仍然需要的每个包：
+
+```console
+$ nub add some-tool --minimum-release-age-exclude='@internal/*' \
+    --minimum-release-age-exclude=some-tool
+```
+
+发布日期来自 registry 的 `time` 元数据：
+
+| registry 元数据 | 结果 |
+|---|---|
+| 已解析版本有发布日期 | 对照窗口检查 |
+| 其他版本有日期，此版本没有 | 阻止 |
+| 没有逐版本日期，文档早于窗口 | 允许 |
+| 没有逐版本日期，文档晚于窗口 | 阻止 |
+
+一些私有镜像和较旧的 Verdaccio 版本完全不发布日期，因此它们落入最后一行。这种拒绝是 `ERR_NUB_RELEASE_AGE_MISSING_TIME`，`nub outdated` 会在 stderr 上对此发出警告：
+
+```console
+$ nub outdated
+warn: internal-pkg has no registry publish times, so minimumReleaseAge
+      cannot admit any version; `nub update` will fail for it
+All dependencies up to date.
+```
+
+豁免该包，或关闭窗口：
+
+```ini title=".npmrc"
+minimumReleaseAgeExclude=internal-pkg   # 豁免一个（逗号分隔）
+minimumReleaseAge=0                     # 关闭窗口
+```
+
+Nub 也会读取 pnpm 的 `minimumReleaseAgeStrict=false`。该设置会把无法确定日期的版本视为通过窗口，因此窗口看似强制执行实则不然。优先使用 `minimumReleaseAge=0`。
+
+### 咨询门
+
+在新的解析中，Nub 在 `api.osv.dev` 对照 OSV `MAL-*` 咨询检查图。确认命中会以 `ERR_NUB_MALICIOUS_PACKAGE` 中止安装。当 osv.dev 不可达时，检查会发出警告并继续安装。若要改为失败：
+
+```ini title=".npmrc"
+advisoryCheck=required
+```
+
+冻结重装（`nub ci`、`--frozen-lockfile`、队友的克隆）复用写入锁文件时记录的审查。冷却门和来源门在每次安装上仍然适用。
+
+### 新名称
+
+`nub add` 在添加公共 npm 包之前会先质疑你输入的名称。在终端中它会要求你确认，没有终端时它会拒绝：
+
+| 检查 | 拒绝条件 | 错误 | 单次运行标志 |
+| --- | --- | --- | --- |
+| 相似名称 | 名称与下载量最高的 100,000 个包之一相似 | `ERR_NUB_SIMILAR_PACKAGE_NAME` | `--allow-similar-name` |
+| 新名称 | 名称首次发布于 `minimumPackageAge` 内，默认 30 天 | `ERR_NUB_NEW_PACKAGE_NAME` | `--allow-new-name` |
+| 低下载量 | 包的每周下载量低于 `lowDownloadThreshold`，默认 1,000 | `ERR_NUB_LOW_DOWNLOAD_PACKAGE` | `--allow-low-downloads` |
+
+`--allow-low-downloads` 也会清除另外两项检查。已在锁文件中的包豁免，`nub install`、`nub ci` 和 `nubx` 跳过这些检查。
+
+要让某个包保持允许，在 `.npmrc` 中列出它。条目是逗号分隔的 glob：
+
+```ini title=".npmrc"
+allowedUnpopularPackages=reylo,@reylosql/*
+```
+
+将 pnpm 设置保存在 `pnpm-workspace.yaml` 中的项目可以改为在那里列出它。咨询门仍然适用于列表上的每个包。
+
+### 信任降级
+
+Nub 将一个版本的信任证据与同一包更早的发布进行比较：OIDC 来源、可信发布者、分阶段发布批准。证据比更早发布的版本更弱的版本会被拒绝。管道突然在没有其惯常证明的情况下发布，是令牌被盗的常见迹象。
+
+Nub 随后取范围内仍携带证据的最佳版本，并说明它跳过了什么：
+
+```console
+# 捕获：fast-glob → @nodelib/fs.walk → fastq；1.20.2 手动发布
+$ nub install
+WARN skipped fastq@1.20.2 (trustPolicy=no-downgrade): earlier published
+     version 1.20.0 had trusted publisher but this version has no trust
+     evidence; resolved to fastq@1.20.1 instead
+     code=WARN_NUB_TRUST_DOWNGRADE_SKIPPED
+```
+
+替代版本始终满足声明的范围。当范围内没有版本能通过检查时，安装以 `ERR_NUB_TRUST_DOWNGRADE` 停止。检查只在版本新解析时运行，因此从最新锁文件安装会信任其记录的固定版本。
+
+在较新主版本采用来源之后发布的、较旧主版本的维护版本可能触发该检查。超过 14 天的版本豁免。在 `.npmrc` 中调整检查：
+
+```ini title=".npmrc"
+trustPolicyIgnoreAfter=20160        # 豁免，分钟（默认 14d）
+trustPolicyExclude=tailwind-merge   # 无论年龄，豁免一个包
+trustPolicy=off                     # 完全禁用检查
+```
+
+## 锁文件兼容性
+
+在已使用 npm、pnpm、Yarn 或 Bun 的仓库中，Nub 作为该包管理器安装：相同的锁文件格式、相同的配置文件、相同的清单字段。它不会在那里写入 `nub.lock`。Nub 按以下顺序识别现任者：
+
+- `packageManager`
+- `devEngines.packageManager`
+- 磁盘上的锁文件
+
+在工作区中，无论从哪个成员运行，Nub 都在根目录读取这些。
 
 | 现任者 | 锁文件 | 往返 |
 |---|---|---|
-| **npm** — [文档 →](/docs/install/npm) | `package-lock.json`、`npm-shrinkwrap.json` | 读 + 写 |
-| **pnpm** — [文档 →](/docs/install/pnpm) | `pnpm-lock.yaml` (v9) | 读 + 写 |
-| **Yarn** — [文档 →](/docs/install/yarn) | `yarn.lock` | **只读** |
-| **Bun** — [文档 →](/docs/install/bun) | `bun.lock` | 读 + 写 |
-| **Nub** — [文档 →](/docs/pm) | `nub.lock` (pnpm v9 字节) | 读 + 写 |
+| **npm** — [文档](/docs/install/npm) | `package-lock.json`、`npm-shrinkwrap.json` | 读 + 写 |
+| **pnpm** — [文档](/docs/install/pnpm) | `pnpm-lock.yaml`（v9） | 读 + 写 |
+| **Yarn** — [文档](/docs/install/yarn) | `yarn.lock` | **只读** |
+| **Bun** — [文档](/docs/install/bun) | `bun.lock` | 读 + 写 |
+| **Nub** — [文档](/docs/pm) | `nub.lock`（pnpm v9 字节） | 读 + 写 |
 
-无抖动保护将图相等锁文件保持不变，Nub 从不在它不拥有的项目中投放自己的锁文件。`bun.lockb` 二进制格式被拒绝——先转换为文本 `bun.lock`。
+不会改变图的安装不会触碰锁文件。
+
+<Callout title="可选">
+安装器是可选的。继续像今天一样运行 `npm`、`pnpm`、`yarn` 或 `bun`，将 Nub 用于其他一切——运行文件、脚本和二进制文件。
+</Callout>
 
 ### 读取的配置
 
-配置读取与锁文件对称：在每个现任者下 Nub 读取该工具的品牌配置而非其他。中性 `.npmrc` 级联和 `npm_config_*` 在每个现任者下都被读取。悬停部分芯片查看分解；每个芯片基于该现任者页面上的详细表格。
+在每个现任者下，Nub 读取该工具的品牌配置，不读取其他工具的。它在每个现任者下都读取 `.npmrc` 和 `npm_config_*`。悬停部分芯片可查看分解；每个现任者的页面有完整表格。
 
 <PmSupport
   rows={[
@@ -40,14 +793,14 @@ Nub 从不询问你使用哪个包管理器——它[推断现任者](#兼容性
         {
           code: 'package-lock.json',
           ok: true,
-          note: 'v1 / v2 / v3 读取；旧版 v1 git/file: 依赖需要重新锁定。',
+          note: '读取 v1 / v2 / v3；旧版 v1 git/file: 依赖需要重新锁定。',
         },
         { code: 'npm-shrinkwrap.json', ok: true },
         { code: '.npmrc', ok: true },
         { code: 'overrides', ok: true },
         { code: 'workspaces', ok: true },
         { code: 'engines / os / cpu / libc', ok: true },
-        { code: 'npm_config_*', ok: true, note: '仅注册表客户端键。' },
+        { code: 'npm_config_*', ok: true, note: '仅 registry 客户端键。' },
       ],
     },
     {
@@ -55,7 +808,7 @@ Nub 从不询问你使用哪个包管理器——它[推断现任者](#兼容性
       href: '/docs/install/pnpm',
       items: [
         { code: 'pnpm-lock.yaml', ok: true, note: 'v6/v5.4 被拒绝——在 pnpm 9+ 下重新锁定。' },
-        { code: 'pnpm-workspace.yaml', ok: true },
+        { code: 'pnpm-workspace.yaml', ok: true, note: '工作区和解析设置；不读取布局键。' },
         { code: '.pnpmfile.cjs', ok: true },
         { code: '.npmrc', ok: true },
         { code: 'package.json#pnpm', ok: true },
@@ -67,16 +820,15 @@ Nub 从不询问你使用哪个包管理器——它[推断现任者](#兼容性
         { code: 'workspace:', ok: true },
         { code: 'workspaces', ok: true },
         { code: 'dependenciesMeta.injected', ok: true },
-        { code: 'nodeLinker', ok: true, partial: true, note: '无 PnP — node-linker=pnp 报错。' },
         { code: 'engines / os / cpu', ok: true },
-        { code: 'pnpm_config_*', ok: true, note: '任何 pnpm 版本下的通用设置；pnpm v11+ 下的注册表客户端键（registry、proxy、strict-ssl）。' },
+        { code: 'pnpm_config_*', ok: true, note: '任何 pnpm 版本下的通用设置；pnpm v11+ 下的 registry 客户端键（registry、proxy、strict-ssl）。' },
         { code: 'npm_config_*', ok: true },
       ],
     },
     {
       pm: 'Yarn',
       href: '/docs/install/yarn',
-      qualifier: 'read-only',
+      qualifier: '只读',
       items: [
         {
           code: 'yarn.lock',
@@ -88,27 +840,28 @@ Nub 从不询问你使用哪个包管理器——它[推断现任者](#兼容性
           code: '.yarnrc.yml',
           ok: true,
           partial: true,
-          note: '不读取：每主机代理、PnP。',
+          note: '不读取：每主机代理、nodeLinker 和布局键。',
         },
         {
           code: '.yarnrc',
           ok: true,
           partial: true,
-          note: '仅注册表和认证键。',
+          note: '仅 registry 和认证键。',
         },
         {
           code: 'YARN_*',
           ok: true,
           partial: true,
-          note: '读取注册表、认证令牌/标识、node-linker、CA 文件、代理和 strict-SSL 环境值；map 形态和 scope 的环境配置不被翻译。',
+          note: '读取 registry、认证令牌/标识、CA 文件、代理和 strict-SSL 环境值；map 形态和 scoped 环境配置不被翻译。',
         },
         { code: '.npmrc', ok: true },
         { code: 'resolutions', ok: true },
+        { code: 'catalog:', ok: true, note: 'Berry（v2+）；1.x 固定会被拒绝，因为 Yarn classic 没有 catalog。' },
         { code: 'workspace:', ok: true },
         { code: 'workspaces', ok: true },
         { code: 'packageExtensions', ok: true },
         { code: 'dependenciesMeta.built', ok: true },
-        { code: 'nodeLinker', ok: true, partial: true, note: '无 PnP — 警告并改为链接 node_modules。' },
+        { code: 'nodeLinker: pnp', ok: false, note: '在任何写入前拒绝——Berry 的默认值和显式 pnp 都会中止。' },
         { code: 'engines / os / cpu', ok: true },
       ],
     },
@@ -122,7 +875,7 @@ Nub 从不询问你使用哪个包管理器——它[推断现任者](#兼容性
           code: 'bunfig.toml',
           ok: true,
           partial: true,
-          note: '仅 [install] 部分。',
+          note: '仅 [install] 部分，不含 linker——使用中性的 .npmrc 键或 CLI 标志。',
         },
         { code: 'trustedDependencies', ok: true },
         { code: 'overrides', ok: true },
@@ -135,7 +888,7 @@ Nub 从不询问你使用哪个包管理器——它[推断现任者](#兼容性
           code: 'BUN_CONFIG_*',
           ok: true,
           partial: true,
-          note: '仅注册表和令牌。',
+          note: '仅 registry 和令牌。',
         },
         { code: 'engines / os / cpu', ok: true },
       ],
@@ -143,56 +896,65 @@ Nub 从不询问你使用哪个包管理器——它[推断现任者](#兼容性
   ]}
 />
 
-在自身身份下，Nub 只读取中性的、跨工具配置——从不是其他管理器的品牌字段：
-
-<PmSupport
-  rows={[
-    {
-      pm: 'nub',
-      href: '/docs/pm',
-      highlight: true,
-      items: [
-        { code: 'nub.lock', ok: true },
-        { code: '.npmrc', ok: true },
-        { code: 'overrides', ok: true },
-        { code: 'resolutions', ok: true },
-        { code: 'patchedDependencies', ok: true },
-        { code: 'catalog:', ok: true },
-        { code: 'workspace:', ok: true },
-        { code: 'workspaces', ok: true },
-        { code: 'engines.node', ok: true },
-        { code: 'npm_config_*', ok: true },
-      ],
-    },
-  ]}
-/>
-
-<Callout title="你不需要使用 Nub 的包管理器">
-安装器是可选的。继续像今天一样运行 `npm`、`pnpm`、`yarn` 或 `bun`，将 Nub 用于其他一切——运行文件、脚本和二进制文件。
-</Callout>
-
-### Nub 身份
-
-项目在三种情况下是 Nub 自身的：它通过 `nub pm use nub` 声明 Nub、`nub.lock` 是唯一的锁文件信号，或新项目无声明且无锁文件。切换对齐清单和锁文件，将 pnpm 工作区配置迁移到中性 `package.json` 字段，并将项目移到中性接口：
-
-- **锁文件：** `nub.lock` — 逐字节的 pnpm v9 模式，使用 Nub 自身的基本名称
-- **包字段：** `workspaces`、`overrides`、`resolutions`、`patchedDependencies`、`allowBuilds`、`engines.node`、`scripts`
-- **配置和环境：** `.npmrc` 级联、`npm_config_*`、中性环境（`CI`、代理），以及 `NUB_CACHE_DIR`、`NUB_CONCURRENCY`、`NUB_PRIMER_TTL`
-- **安装状态：** `node_modules/.store/`、`.nub-state`，以及 Nub 自身目录下的全局存储
-
-新的 `nub install` 以非锁定范围记录 Nub 为管理器——`devEngines.packageManager` 设为 `{ name: "nub", version: "^<version>", onFail: "warn" }`，从不是精确的 `packageManager` 固定。按名称读取 `devEngines` 的工具看到信号，插入符号是下限，所以升级 Nub 就能工作。要将项目冻结到精确 Nub 版本——corepack 可见的硬固定——用 `nub pm use nub@<version>` 选择；裸 `nub pm use nub` 只写入范围。
-
-这是双向的品牌边界：Nub 从不在你的配置中输出自己的品牌，在自身身份下*只*读取中性的、跨工具配置——从不是 `pnpm-workspace.yaml`、`.pnpmfile.cjs`、`pnpm.*` 命名空间、`pnpm_config_*`、`.yarnrc.yml`、`bunfig.toml`、Bun `trustedDependencies` 或 aube 的 `AUBE_*` 旋钮。要保持 pnpm 钩子或 pnpm 命名的工作区配置活跃，保持 pnpm 拥有或运行 `nub pm use pnpm`。
+现任者会忽略的字段，Nub 也会忽略，并说明跳过了哪个字段。在 pnpm 项目中，顶层 `overrides` 块不会产生任何变化，因为 pnpm 读取 `resolutions` 和 `pnpm.overrides`：
 
 ```console
-# 捕获：Nub 身份项目（nub.lock）带游离的 pnpm-workspace.yaml
+# 捕获：nub 0.7.2，带顶层 overrides 块的 pnpm 项目
+$ nub install
+nub: `overrides` ignored — this project uses pnpm, which doesn't apply
+it. move these pins to `resolutions`.
+dependencies:
++ is-odd@3.0.1
+```
+
+在两个字段中声明相同的固定会保持静默。Nub 拥有的项目不读取任何工具的品牌配置，包括 `pnpm.*` 字段、`pnpm-workspace.yaml` 和 `.pnpmfile.cjs`。要保持 pnpm 钩子或 pnpm 工作区配置生效，让项目保持 pnpm 拥有，或运行 `nub pm use pnpm`。
+
+### 布局设置
+
+Nub 不从现任者的品牌配置中读取布局设置。它照常读取该配置的其余部分（registry、认证、解析设置、overrides）。
+
+| 包管理器 | 其自身的布局设置 | 在 Nub 下 |
+|---|---|---|
+| **npm** | `install-strategy`、`global-style`、`legacy-bundling` | 不读取 |
+| **pnpm** | `pnpm-workspace.yaml` 或全局 `config.yaml` 中的 `nodeLinker`、`hoist`、`symlink` 及相关键 | 不读取 |
+| **Yarn** | `nodeLinker`、`nmHoistingLimits`、`nmMode` | 不读取。Plug'n'Play 在任何写入前被拒绝，因为 Nub 安装的是 `node_modules` 树 |
+| **Bun** | `bunfig.toml` 中 `[install]` 下的 `linker` | 不读取 |
+
+用 [`nub.jsonc` 中的 `install.linker` 和 `install.publicHoist`](/docs/config#install)、它们对应的 `.npmrc` 拼写或命令行标志设置布局。这些在每个现任者下都有效。Nub 发现品牌布局设置时会发出警告。
+
+### 切换到 Nub
+
+你可以显式将现有项目切换到 Nub，或让 Nub 接管一个全新的项目：
+
+- 运行 `nub pm use nub` 会将 pnpm 工作区配置迁移到中性的 `package.json` 字段，对齐清单，并将任何现有锁文件转换为 `nub.lock`。
+- 在其他包管理器都未设置过的项目中，第一次 `nub install`、`nub add`、`nub remove` 或 `nub update` 会写入 `nub.lock` 并将 Nub 声明为包管理器。
+
+无论哪种方式，Nub 都以范围而非精确固定来记录自己。插入符号是下限，`"onFail": "ignore"` 意味着没有任何东西强制执行它：
+
+```json title="package.json"
+{
+  "devEngines": {
+    "packageManager": {
+      "name": "nub",
+      "version": "^0.7.1",
+      "onFail": "ignore"
+    }
+  }
+}
+```
+
+要固定一个 corepack 可见的精确版本，运行 `nub pm use nub@<version>`。Nub 拥有的项目不再读取的配置会产生警告：
+
+```console
+# 捕获：Nub 拥有的项目（nub.lock）带有游离的 pnpm-workspace.yaml
 $ nub install
 nub: pnpm-workspace.yaml is not read under nub identity — migrate it
      (`nub pm use nub`), delete it, or return to pnpm (`nub pm use pnpm`).
 ```
 
-<Callout title="矛盾是响亮的">
-当信号不一致时，Nub 停止而非猜测。两个锁文件，无声明：
+### 冲突信号
+
+当信号不一致时，Nub 会停止而不是猜测。两个不同管理器的锁文件是错误，除非有声明指定其中之一：
 
 ```console
 $ nub install
@@ -200,10 +962,13 @@ Error: ERR_NUB_LOCKFILE_AMBIGUOUS
 
   × multiple lockfiles found: pnpm-lock.yaml, package-lock.json —
   │ cannot tell which package manager owns this project
-  help: nub pm use <pm> to declare it, or remove the stale lockfile
+  help: remove the stale lockfile, or run nub pm use <pm> naming a specific
+        manager
 ```
 
-声明但其锁文件缺失：
+在已提交的锁文件旁边运行自己安装的托管构建器是常见原因。构建层面的修复见 [Cloudflare](/docs/deployment/cloudflare)。在 Nub 拥有的项目中，`nub.lock` 旁边有外来锁文件是同样的错误。
+
+声明了但锁文件缺失也是错误：
 
 ```console
 $ nub install   # packageManager: "pnpm@9.0.0"
@@ -212,298 +977,4 @@ Error: ERR_NUB_LOCKFILE_DECLARATION_MISMATCH
   × package.json declares `pnpm` (via `packageManager`), but
   │ pnpm-lock.yaml is missing — found package-lock.json instead
   help: nub pm use <pm> to declare it, or remove the stale lockfile
-```
-
-在 Nub 身份下，`nub.lock` 旁边的外来锁文件是歧义错误。
-</Callout>
-
-<Callout title="推断 vs 固定的 PM">
-此推断选择*安装引擎的*现任者——Nub 读取和写入的格式。它与 `nub pm` 提供的版本分开：元管理器解析一个*固定*（`.yarnrc.yml` `yarnPath` → `packageManager` → `devEngines`）来获取和运行精确的 PM 二进制文件。相同信号，不同问题："我以哪种格式安装？" 对比 "我运行哪个 PM 二进制文件？"。
-</Callout>
-
-### 兼容模式
-
-运行时增强是可逆的。传递 `--node`，或为整个树设置 truthy 的 `NODE_COMPAT`，运行项目固定的原生 Node——版本提供保持开启，增强关闭。参见[运行时概览](/docs/runtime#--node)了解完整约定。
-
-## CLI
-
-安装引擎是一个 CLI——pnpm 的动词和标志，由 Nub 驱动。
-
-### `nub install`
-
-解析图并链接 `node_modules`。动词、别名和标志遵循 pnpm：
-
-```bash
-nub install                      # 别名：nub i
-nub install --frozen-lockfile    # 锁文件过期时失败
-nub install -P                   # --prod / --production
-nub install -D                   # 仅开发
-nub install --node-linker hoisted
-nub ci                           # 从锁文件干净安装
-```
-
-接受的标志是 pnpm 的拼写：
-
-```bash
---frozen-lockfile / --no-frozen-lockfile / --prefer-frozen-lockfile
---prod, -P            # 生产安装
---dev, -D
---ignore-scripts
---no-optional
---offline / --prefer-offline
---lockfile-only
---force
---node-linker
---registry
---dir, -C             # pnpm 的拼写，不是 npm 的 --prefix
---reporter <name>     # default, append-only, silent
---silent, -s          # --reporter=silent 的别名
---loglevel <level>    # debug, info, warn, error, silent
-```
-
-要静默进度输出，传递 `--silent`（或 `-s`，或 `--reporter=silent`）：除致命错误外没有内容到达 stderr，与 `pnpm install --silent` 一致。`--reporter=append-only` 形式放弃实时进度显示但保留依赖摘要，`--loglevel error` 隐藏警告但不影响其余。这些拼写适用于每个安装族命令，可在命令后（`nub install --silent`）或命令前（`nub --silent install`）使用。
-
-在工作区中，`install` 和 `ci` 接受与脚本运行相同的筛选标志——只安装筛选器匹配的包：
-
-```bash
---filter <sel>, -F        # pnpm 的选择器语法（参见 /docs/runner/run#--filter）
---recursive, -r           # 每个工作区包
---filter-prod <sel>       # 选择器，仅生产依赖
---include-workspace-root  # 将根包添加到递归集合
---fail-if-no-match        # 筛选器选择零个包时报错
-```
-
-### `nub add`
-
-解析包，链接它，并将依赖写入 `package.json`：
-
-```bash
-nub add <pkg>                  # 别名：a
-nub add -D <pkg>               # --save-dev
-nub add -E <pkg>               # --save-exact（固定，无 ^）
-nub add -O <pkg>               # --save-optional
-nub add --save-peer <pkg>      # peer + dev 依赖（pnpm 对等）
-nub add -g <pkg>               # 全局安装
-nub add -w <pkg>               # 写入工作区根
-nub add --save-catalog <pkg>   # 添加到工作区目录
-nub add --allow-build=<pkg>    # 为此安装预批准其构建脚本
-nub add --no-save <pkg>        # 链接但不持久化到 package.json
-nub add <pkg>@<version>        # 固定精确版本
-nub add <pkg>@<version> --lockfile-only  # 刷新锁文件，跳过 node_modules
-```
-
-### `nub remove`
-
-从 `package.json` 删除依赖并重新链接 `node_modules`：
-
-```bash
-nub remove <pkg>           # rm / uninstall / un / uni
-nub remove -D <pkg>        # 仅从 devDependencies 删除
-nub remove -g <pkg>        # 删除全局包
-nub remove -w <pkg>        # 从工作区根删除
-```
-
-### `nub update`
-
-在范围内重新解析依赖；`--latest` 将 `package.json` 范围重写为最新解析版本：
-
-```bash
-nub update                 # up — 刷新范围内所有依赖
-nub update <pkg>           # 更新单个依赖
-nub update <pkg>@<version> # 固定一个依赖到版本，保持其 ^/~ 运算符
-nub update -L              # --latest：超越清单范围
-nub update -E -L           # 将重写的范围固定到精确版本
-nub update -D              # 仅 devDependencies
-nub update -P              # 仅生产
-nub update --lockfile-only # 刷新锁文件，不动 node_modules
-```
-
-### `nub dedupe`
-
-将锁文件中的重复版本折叠为更少的、共享的解析：
-
-```bash
-nub dedupe          # 用去重解析重写锁文件
-nub dedupe --check  # CI：如果 dedupe 会改变任何内容则非零退出
-```
-
-### `nub import`
-
-将另一个包管理器的锁文件转换为 Nub 的 `pnpm-lock.yaml`，不安装：
-
-```bash
-nub import          # package-lock.json / yarn.lock / bun.lock → pnpm-lock.yaml
-nub import --force  # 覆盖现有的 pnpm-lock.yaml
-```
-
-完整的注册动词集涵盖更多：
-
-```text
-why          outdated      list, ls
-patch        patch-commit  patch-remove
-approve-builds  prune      rebuild
-fetch        link, unlink  audit
-licenses     bin           root
-store        config        pkg
-publish      pack          dlx          create
-```
-
-### `nub pm`
-
-安装引擎与 `nub pm`（[包元管理器](/docs/pm)）不同，后者提供并运行你项目*固定*的确切 pnpm/npm/yarn（corepack 的工作）。
-
-- "安装依赖"，用此引擎。
-- "获取并运行项目固定的 PM"，用 `nub pm`。
-
-两者组合：`nub pm shim` 将裸 `npm` / `pnpm` / `yarn` 通过固定路由，同时你继续使用你偏好的安装器。
-
-## 生命周期脚本
-
-一些依赖在安装时运行构建步骤——其自身 `package.json` 中声明的 `preinstall`、`install` 和 `postinstall` 脚本（跨 pnpm、npm 和 Bun）。Nub 采用**拒绝默认**姿态：它不像 npm 那样不加区分地运行它们。你控制哪些包构建。
-
-```bash
-nub approve-builds                # 交互式批准要构建的包
-nub add --allow-build=<pkg> <pkg> # 添加时预批准其构建脚本
-nub rebuild                       # 重新运行已批准包的脚本
-nub install --ignore-scripts      # 跳过此次安装的依赖构建脚本
-```
-
-哪个清单字段授予权限取决于推断的现任者：pnpm 项目使用 `pnpm.onlyBuiltDependencies` / `pnpm.allowBuilds`，Bun 项目使用 `trustedDependencies`，中性 `allowBuilds` 字段加 `nub approve-builds` 适用于任何项目。显式拒绝（`allowBuilds: { pkg: false }`、`neverBuiltDependencies`）始终优先。想要构建但未被允许的包被跳过，`WARN_NUB_IGNORED_BUILD_SCRIPTS` 命名它并以 `nub approve-builds` 作为补救。
-
-### 默认信任下限
-
-除了你显式批准的包外，一组精选的知名包可以无需批准构建——但仅当**三个门**同时成立时：
-
-| 门 | 要求 | 失败时 |
-|---|---|---|
-| **注册表来源** | 从注册表解析。Git、file、link、tarball 和 npm-alias 说明符从不合格——别名不能借用列出名称的信任。 | 不构建 |
-| **咨询审查** | 对此图运行了 OSV `MAL-*` 咨询检查，*或* 图继承自已检查的锁文件（冻结安装、`nub ci`、队友的克隆）。 | 不构建 |
-| **冷却窗口** | 解析版本的发布时间早于 `minimumReleaseAge`（默认 24 小时）。 | 不构建——发布时间未知时失败关闭 |
-
-显式决定在两个方向上优先于下限。你批准的包——通过现任者的白名单（pnpm 下的 `pnpm.onlyBuiltDependencies` / `pnpm.allowBuilds`，Bun 下的 `trustedDependencies`）、中性 `allowBuilds` 字段或 `nub approve-builds`——无论如何都构建；显式拒绝（`allowBuilds: { pkg: false }`、`neverBuiltDependencies`）始终优先。
-
-新的解析，或 Nub 自身写入的锁文件（携带 `time:` 块），为下限提供所需的一切，所以 `esbuild` 等精选包自动构建：
-
-```console
-# 捕获：nub 0.0.44，pnpm 现任者，esbuild@0.21.5 — 无 allowBuilds 条目
-$ nub install
-WARN defaultTrust: running build scripts for 1 default-trusted
-     package(s): esbuild@0.21.5 code=WARN_NUB_DEFAULT_TRUST_BUILDS
-     count=1 packages=["esbuild@0.21.5"]   # ✓ 三个门都通过
-dependencies:
-+ esbuild@0.21.5
-```
-
-当门失败时，下限退到一边而非猜测：相同的包被跳过和披露，以 `nub approve-builds` 作为补救。将冷却窗口收紧到超过每个已发布版本，即使精选包也失败关闭：
-
-```console
-# 捕获：nub 0.0.44，esbuild — minimumReleaseAge 设置超过每个发布
-$ nub install
-WARN ignored build scripts for 1 package(s): esbuild@0.21.5.
-     Run `nub approve-builds` to review and enable them.
-     code=WARN_NUB_IGNORED_BUILD_SCRIPTS   # ❌ 冷却窗口门失败关闭
-dependencies:
-+ esbuild@0.21.5
-```
-
-不携带发布时间数据的外来锁文件——特别是现任者 `bun.lock`——触发相同的失败关闭路径：冷却门没有可读取的内容，所以包被跳过（参见 [Bun 页面](/docs/install/bun#trusteddependencies)获取捕获的 A/B）。
-
-### 咨询门
-
-OSV 检查在新的解析上查询 `api.osv.dev`。确认的 `MAL-*` 命中是**硬阻断**——安装以 `ERR_NUB_MALICIOUS_PACKAGE` 中止，从不是跳过并警告，因为恶意包咨询不是判断题。osv.dev **中断**被不同对待：检查失败*打开*，警告并继续，所以网络闪断不能使离线安装瘫痪。该不对称是刻意的——命中始终阻断，中断从不。要在中断上也失败关闭，设置 `advisoryCheck=required`（也捆绑到下方的 `paranoid` 中）。
-
-冻结重新安装——`nub ci`、`--frozen-lockfile`、队友的克隆——继承写入锁文件时记录的咨询审查，并跳过每安装的往返，但在每次安装上仍执行冷却和来源门。
-
-### 构建沙箱
-
-操作系统级构建沙箱——围绕每个构建脚本的网络阻断、文件系统范围限定的沙箱——已编译但**默认关闭**。通过中性 `paranoid` / `npm_config_paranoid` 设置选择开启，这也将咨询门翻转为失败关闭。沙箱覆盖 macOS 和 Linux；Windows 是直通。
-
-### 信任降级
-
-Nub 还权衡跨包发布历史的信任*证据*——OIDC 来源、可信发布者、分阶段发布批准。携带比同包早期发布版本更弱证据的解析版本以 `ERR_NUB_TRUST_DOWNGRADE` 停止安装，因为维护者的管道突然发布时没有其以前携带的证明，这正是令牌盗窃供应链攻击的形状。
-
-比较按发布日期进行，所以旧主版本上的合法维护版本——在采用来源的新主版本之后发布——可能触发它。Nub 豁免任何超过 14 天的版本，所以老旧的、未撤销的后移植解析，而新发布的降级仍对照完整历史检查。在 `.npmrc` 中扩大窗口、清除单个包或关闭检查：
-
-```ini
-trustPolicyIgnoreAfter=20160          # 年龄豁免（分钟）（默认 14 天）
-trustPolicyExclude[]=tailwind-merge   # 豁免一个包，无论年龄
-trustPolicy=off                       # 完全禁用检查
-```
-
-## 存储和磁盘布局
-
-无论现任者如何，Nub 通过全局内容寻址存储安装并链接到隔离虚拟存储——aube 的方案，使用 Nub 自身的目录名称。
-
-### 全局内容存储
-
-包文件通过内容哈希在全局存储 `$XDG_DATA_HOME/nub/store/v1/`（默认 `~/.local/share/nub/store/v1/`）中去重。每次安装从中导入，所以给定包版本在磁盘上落一次并跨项目共享。
-
-```console
-$ nub store path
-/Users/you/.local/share/nub/store/v1
-```
-
-文件通过 reflink（APFS/btrfs）、hardlink（ext4）或复制回退物化到 `node_modules`——取决于文件系统支持——所以填充的树几乎不增加磁盘开销。
-
-### 虚拟存储
-
-默认 `node_modules` 布局是**隔离的**：直接依赖在顶层，传递包链接到每项目虚拟存储，幻影依赖失败而非意外解析。Nub 的虚拟存储是 `node_modules/.store/`（pnpm 使用 `node_modules/.pnpm/`）——相同形态，不逐字节共享，所以交替工具重新链接树。
-
-每个现任者默认为**隔离**——npm、Yarn 和 Bun 也包括，与 pnpm 和 Nub 身份项目并排。依赖幻影（未声明的）依赖的项目通过 `.npmrc` 中一行选择进入扁平的、npm 风格布局：
-
-```ini
-node-linker=hoisted
-```
-
-`--node-linker hoisted` 标志对单次命令做同样的事。当未声明的包在运行时解析失败时，Nub 的错误命名它并指向此退出选项。参见[虚拟存储](/docs/install/virtual-store)了解每包管理器分解和扁平 vs 项目本地选择。
-
-### 共享 vs 每项目存储
-
-在 CI 之外，隔离虚拟存储跨项目共享：包版本每机器物化一次，每个项目链接到那个副本。它快速且磁盘便宜，但机器本地——链接延伸到项目外部，所以复制到另一台机器的 `node_modules` 不会解析。
-
-在 CI 中，以及 `nub ci` 下，每个项目获得自己自包含的虚拟存储——真实目录和相对链接，无共享。该树在 Docker `COPY --from` 到新镜像时存活，共享存储不存在的地方。为任何安装强制它，在 `.npmrc` 中设一行：
-
-```ini
-enableGlobalVirtualStore=false
-```
-
-两种布局解析相同的包——包括传递引入但未声明的类型包（`@types/*`），在两者中都保持可达。
-
-一些包静态导入你在运行时选择的后端——`@hookform/resolvers/zod` 导入你应用安装的 `zod`，但不声明它。在共享存储下，适配器的真实路径位于项目外部，所以 Node 的目录遍历无法到达该后端，导入抛出。Nub 自动将这些适配器物化到项目中以使它们解析，而树的其余部分保持共享。
-
-相同的处理覆盖将生成代码写回自身安装目录的包。Prisma 的 postinstall 运行 `prisma generate`，它将生成的客户端写入磁盘上 `@prisma/client` 旁边——在共享存储下该位置是机器全局的，按版本而非按项目或 schema 键控。两个有不同 Prisma schema 的项目否则会共享一个生成的客户端并静默覆盖彼此的模型。Nub 将 `@prisma/client` 物化到每个项目以使 `generate` 保持项目本地，与 pnpm 一致。此检测是自动的——它扫描每个包的真实发布代码，所以没有要维护的列表。
-
-按真实路径解析模块的打包器——Metro（裸 React Native）、Next.js、Parcel——只爬取项目目录，所以看不到共享存储。Nub 自动给这些项目自包含的、项目本地存储。在 `.npmrc` 中扩展列表：
-
-```ini
-disableGlobalVirtualStoreForPackages[]=my-bundler
-```
-
-Vite 是保持共享存储的例外。其开发服务器通过可配置的白名单而非解析器爬取来门控真实路径文件访问，所以通过 `/@fs` 服务的存储驻留模块否则会被 `403 … outside of Vite serving allow list` 拒绝。Nub 自动告诉 Vite 关于存储的信息：它写入 `node_modules/.modules.yaml`，Vite 8.1+ 原生读取，对于旧 Vite 它将相同的检查回溯移植到项目自身的副本中。`vite dev` 随后无需 `vite.config` 更改即可服务存储，修复位于磁盘 `node_modules` 中——所以无论 Nub 是否在进程中（使用纯 Vite 的队友，或 CI）都有效。
-
-### 离线安装
-
-与 pnpm 一样，当存储已持有每个包时，Nub 通过 reflink（APFS/btrfs）或 hardlink（ext4）从全局存储重新链接文件到 `node_modules`——无重新下载，无逐字节复制。下方基准测试衡量热重装情况：`node_modules` 被删除，包已在磁盘上，安装器重建项目布局。
-
-<Bench
-  label="热重装 · TanStack Start · macOS"
-  accent="pink"
-  max={5316}
-  rows={[
-    { cmd: 'nub install', ms: 171, us: true },
-    { cmd: 'bun install', ms: 686, ratio: 4.0 },
-    { cmd: 'pnpm install', ms: 3193, ratio: 18.7 },
-    { cmd: 'npm ci', ms: 5316, ratio: 31.1 },
-  ]}
-  source="https://github.com/nubjs/nub/tree/main/tests/bench/install"
-/>
-
-<Callout title="热重装，非冷安装">
-这些数字是热重装情况——填充的存储和现有锁文件，`node_modules` 已清除——重新链接路径是全部成本。冷安装（空存储，从注册表获取）是不同的负载，Nub 在那里不领先。
-</Callout>
-
-```bash
-nub install            # 存储已持有每个包时离线
-nub install --offline  # 强制离线
-nub install --prefer-offline  # 先尝试缓存
 ```

@@ -1,0 +1,376 @@
+---
+title: 脚本运行器
+description: pnpm run 和 npm run 的直接替代品，支持 pnpm 的工作区标志和 npm 的生命周期钩子。
+---
+
+传递 `package.json` 中的脚本名称即可运行它：
+
+```bash
+nub run build
+nub run test --watch            # 尾随参数传给脚本
+nub run -r build                # 每个工作区包
+nub run --filter @org/api dev   # 一个工作区包
+nub run                         # 不带名称：列出脚本
+```
+
+该运行器接受 pnpm 的 `run` 标志，拼写和语义保持一致。包管理仍由项目现有的工具负责，无论是 pnpm、npm、Yarn 还是 Bun。
+
+调度在 Rust 中完成，没有 Node 引导，因此运行器在脚本输出第一个字节前只增加几毫秒：
+
+<Bench
+  label="脚本调度 · 热启动 · 50 次运行"
+  accent="acid"
+  max={442.7}
+  rows={[
+    { cmd: 'nub run', ms: 14.7, us: true },
+    { cmd: 'node --run', ms: 32.2, ratio: 2.2 },
+    { cmd: 'npm run', ms: 329.9, ratio: 22 },
+    { cmd: 'pnpm run', ms: 442.7, ratio: 30 },
+  ]}
+  source="https://github.com/nubjs/nub/tree/main/tests/bench/script-runner"
+/>
+
+脚本始终通过 `nub run` 运行。裸 `nub build` 不会回退到脚本；它会失败并提示运行 `nub run build`。关于 `nub <file>` 的作用，参见[运行文件](/docs/runtime)。
+
+在 Unix 上，挂接到终端的脚本会获得终端的前台进程组，因此交互式工具可以直接读取输入并接收 Ctrl-C。脚本退出时 Nub 会恢复终端。
+
+## 参数转发
+
+脚本名称之后的所有内容都会传给脚本，无需 `--` 分隔符。这也包括 `--`，它会像在 `pnpm run` 中那样被转发，而不是像在 `npm run` 中那样被剥离：
+
+```bash
+nub run test --watch          # 测试脚本收到 --watch
+nub run test -- --watch       # 测试脚本收到 -- --watch
+```
+
+Nub 自身的标志放在脚本名称之前：
+
+```bash
+nub run --silent build        # Nub 的 --silent：不输出前导
+nub run build --silent        # 转发给 build 脚本
+```
+
+## 生命周期钩子
+
+Nub 会自动运行 `pre<script>` 和 `post<script>` 钩子，与 `npm run` 一致：
+
+```json title="package.json"
+{
+  "scripts": {
+    "prebuild": "rimraf dist",
+    "build": "tsc -p .",
+    "postbuild": "cp README.md dist/"
+  }
+}
+```
+
+```bash
+nub run build                   # 先 prebuild，再 build，最后 postbuild
+nub run --ignore-scripts build  # 仅 build
+```
+
+## 多个脚本
+
+用 `/regex/` 代替脚本名称可运行所有名称匹配的脚本，与 `pnpm run` 一致。匹配的脚本并发运行，并发上限为 `min(4, CPU 核心数)`，每行前缀为对应的脚本名称。
+
+```bash
+# build:js、build:css 等并发运行
+nub run "/^build:/"
+# 逐个运行，按 package.json 顺序
+nub run --workspace-concurrency 1 "/^build:/"
+```
+
+选择器必须是斜杠分隔的正则表达式。普通的 `build:*` 是字面脚本名称，不是 glob。
+
+`npm-run-all` / `npm-run-all2` 的等价写法：
+
+| npm-run-all | Nub |
+|---|---|
+| `run-p build:js build:css` | `nub run "/^build:(js\|css)$/"` |
+| `run-p "build:*"` | `nub run "/^build:/"` |
+| `run-s "build:*"` | `nub run --workspace-concurrency 1 "/^build:/"` |
+
+<Callout>
+在 pnpm.io 上阅读 pnpm 正则选择器的[完整文档](https://pnpm.io/cli/run#running-multiple-scripts)。
+</Callout>
+
+## 工作区
+
+Nub 从 `package.json` 的 `"workspaces"` 字段（npm、Yarn、Bun）或 `pnpm-workspace.yaml`（pnpm）读取工作区。它会从当前目录向上查找根目录，因此这些命令在 monorepo 内任何位置都可用。
+
+### `-r, --recursive`
+
+在每个工作区包中运行该脚本。包按拓扑顺序运行：包的依赖先于它运行。
+
+```bash
+nub run -r build              # 每个工作区包
+nub run --recursive test      # 长格式
+nub run --workspaces lint     # npm 风格别名
+nub run -r --if-present test  # 跳过没有该脚本的成员
+```
+
+### `--filter`
+
+`--filter` 标志（或 `-F`）采用 pnpm 的过滤语法。可按确切名称、scope glob、名称通配符或路径 glob 选择：
+
+```bash
+nub run --filter @org/api dev          # 按名称选择一个包
+nub run --filter "@org/*" build        # 一个 scope 下的每个包
+nub run --filter "*-utils" test        # 名称通配符
+nub run --filter "./packages/*" lint   # 路径 glob
+nub run --filter '!@org/legacy' build  # 排除一个包
+nub run --filter @org/api --filter @org/web build  # 两者并集
+```
+
+路径选择器是相对于当前目录解析的包目录 glob：`./packages/*` 选择 `packages` 正下方的每个包，`./packages/**` 选择其下任意深度的每个包，而 `./packages` 只选择目录本身名为 `packages` 的包。
+
+`...` 形式会遍历依赖图：
+
+```bash
+nub run --filter "@org/web..." build   # @org/web 及其依赖
+nub run --filter "...@org/web" build   # @org/web 及其依赖者
+nub run --filter "@org/web^..." build  # 仅 @org/web 的依赖
+nub run --filter "...^@org/web" build  # 仅 @org/web 的依赖者
+```
+
+`[ref]` 选择自某个 git 引用以来发生变更的包，这是 CI 中只测试变更内容的常见模式：
+
+```bash
+nub run --filter "[main]" test           # 自 main 以来变更
+nub run --filter "[HEAD~1]" build        # 自 HEAD~1 以来变更
+# 变更的包及其依赖者
+nub run --filter "...[origin/main]" test
+```
+
+<Callout>
+在 pnpm.io 上阅读过滤语法的[完整文档](https://pnpm.io/filtering)。
+</Callout>
+
+### `-w, --workspace-root`
+
+`-w` 标志只针对根包，无论你从哪里运行。它是 pnpm 的布尔根选择器，而不是 npm 的成员选择器。
+
+```bash
+nub run -w lint                          # 工作区根目录的 "lint"
+nub run -r --include-workspace-root lint # 所有成员加根包
+# npm 风格的成员选择；可重复
+nub run --workspace @org/api build
+```
+
+### `--parallel`, `--sequential`
+
+工作区运行按拓扑顺序一次最多执行 `min(4, CPU 核心数)` 个包。这些标志会改变这一点：
+
+```bash
+nub run -r --workspace-concurrency 8 build   # 并发上限为 8 个脚本
+nub run -r --parallel dev                    # 全部同时运行，无顺序或上限
+nub run -r --sequential migrate              # 逐个运行，无顺序
+```
+
+对长时间运行的开发服务器使用 `--parallel`，对绝不能重叠的脚本使用 `--sequential`。
+
+### `--no-bail`
+
+工作区运行会在第一个失败的包处停止。`--no-bail` 标志会运行每个包并在最后报告失败。
+
+```bash
+nub run -r --no-bail test
+```
+
+### `--resume-from`
+
+从某个包重新开始失败的拓扑运行，跳过其拓扑前驱：
+
+```bash
+nub run -r --resume-from @org/api build
+```
+
+## 输出
+
+这些标志控制工作区运行如何组织每个包的输出。
+
+### `--stream`, `--aggregate-output`
+
+在终端上，Nub 流式输出交错内容，并为每行加上包目录和脚本名称前缀（`packages/api build: <line>`），与 `pnpm -r` 一致。在 CI 中或输出被管道传输时，它会缓冲每个包的输出，并在包完成时刷新。
+
+```bash
+nub run -r --stream build            # 强制交错实时输出
+nub run -r --aggregate-output build  # 强制按包缓冲
+```
+
+### `--reporter`
+
+`ndjson` 报告器每行打印一个 JSON 事件，用于 CI。Nub 没有 `--report-summary`；请使用 `--reporter ndjson` 获得机器可读的每包结果。
+
+```bash
+nub run -r --reporter ndjson build
+```
+
+`--reporter-hide-prefix` 标志会去掉每行标签，使 CI 注解匹配器读取脚本自身的 `error: file:line` 输出。Nub 自身的框架行保留其标签。
+
+```bash
+nub run -r --stream --reporter-hide-prefix build
+```
+
+### `--silent`
+
+`--silent` 标志（或 `-s`）会去掉 Nub 的 `$ <command>` 前导输出。脚本自身的输出保持不变。
+
+```bash
+nub run --silent build
+```
+
+### `--color`
+
+带前缀的输出会经过管道，因此大多数工具会关闭自身的颜色。使用 `--color` 后，脚本保留其颜色：
+
+```bash
+nub run -r --parallel --color=always dev  # 脚本保留颜色
+nub run -r --no-color build               # Nub 和脚本输出纯文本
+```
+
+Nub 将该选择以 `FORCE_COLOR` 传给脚本：`--color=always` 对应 `1`，`--no-color` 对应 `0`，与 pnpm 一致。不带该标志时，由常规环境变量决定：
+
+```bash
+NO_COLOR=1 nub run -r build      # 关闭，无论终端如何设置
+FORCE_COLOR=1 nub run -r build   # 开启，即使输出经过管道
+```
+
+## 环境
+
+脚本会获得与 npm 兼容的环境，因此读取 `npm_*` 变量的工具的行为与在 `npm run` 下一致。`node_modules/.bin` 链位于 `PATH` 上，因此已安装的 CLI 可按裸名称运行。
+
+```json title="package.json"
+{
+  "scripts": {
+    "build": "tsc && echo \"built $npm_package_name@$npm_package_version\""
+  }
+}
+```
+
+注入的集合：
+
+```bash
+npm_lifecycle_event
+npm_lifecycle_script
+npm_execpath
+npm_node_execpath
+npm_command
+npm_config_user_agent
+npm_package_name
+npm_package_version
+npm_package_json
+npm_package_config_*       # package.json#config 中的每包键
+npm_config_registry        # .npmrc 链中解析出的 registry
+npm_config_node_gyp        # 可运行的 node-gyp 路径，用于原生构建
+INIT_CWD                   # 你调用 `nub run` 的目录
+```
+
+<Callout>
+在 docs.npmjs.com 上阅读 npm 脚本环境的[完整文档](https://docs.npmjs.com/cli/v11/using-npm/scripts#environment)。
+</Callout>
+
+## 脚本 shell
+
+Nub 通过 POSIX `sh` 运行每个脚本主体，因此同一个脚本在 macOS、Linux 和 Windows 上行为一致。`&&`、管道、`$(…)`、`${PORT:-3000}` 等操作符以及内联的 `NODE_ENV=production` 赋值在各处都能工作。
+
+在 macOS 和 Linux 上，shell 是系统的 `/bin/sh`。Windows 没有 POSIX shell，因此 Nub 在其二进制文件旁附带 busybox 并用它代替 `cmd.exe`。依赖安装脚本在 `nub install` 期间也通过同一个 shell 运行。环境变量会按 Windows 设置它们的方式传给脚本及其启动的每个程序，因此像 `$USERPROFILE` 这样的路径会保留反斜杠。
+
+该 shell 是 POSIX `sh`，不是 bash。诸如 `[[ … ]]`、数组和 `${VAR^^}` 等仅 bash 支持的语法不保证可用。这与 `npm` 给出的约定相同——在 Debian 和 Ubuntu 上其 `sh -c` 就是 dash。
+
+要固定使用其他 shell，在 `.npmrc` 中设置 `script-shell`，或为单次运行传递 `--script-shell`：
+
+```ini title=".npmrc"
+script-shell = /bin/bash
+```
+
+```bash
+nub run --script-shell /bin/bash build
+```
+
+<Callout>
+在 pnpm.io 上阅读 pnpm 的 `scriptShell` 设置的[完整文档](https://pnpm.io/settings/other#scriptshell)。
+</Callout>
+
+## 依赖新鲜度
+
+脚本运行前，Nub 会根据 `package.json` 检查 `node_modules`。依赖缺失，或安装的版本超出声明范围时，会打印警告，脚本仍会运行：
+
+```
+nub: dependencies may be out of date (`chalk` is not installed).
+Run `nub install`.
+```
+
+该检查可读取任何安装器生成的依赖树，并且也会在 `nub <file>`、`nub exec` 和 `nubx` 之前运行。
+
+在 `.npmrc` 中通过 `verify-deps-before-run` 设置策略：
+
+```ini title=".npmrc"
+verify-deps-before-run = warn
+```
+
+| 值 | 行为 |
+| --- | --- |
+| `warn` | 警告，然后运行。默认值。 |
+| `error` | 打印消息并拒绝运行。 |
+| `install` | 运行 `nub install`，然后运行。安装失败会停止运行。 |
+| `off` | 跳过检查。 |
+
+pnpm 的值 `prompt` 等同于 `warn`。项目的 [`nub.jsonc`](/docs/config) 在 [`verifyDeps`](/docs/config#verifydeps) 下设置相同的策略，其中 `off` 写作 `false`：
+
+```jsonc title="nub.jsonc"
+{
+  // ...
+  "verifyDeps": "error"  // 停止运行，而不是针对过时的依赖树运行
+}
+```
+
+要覆盖文件设置：
+
+```bash
+NUB_VERIFY_DEPS=off nub run build   # 对当前 shell
+nub run --no-check build            # 单次运行；--no-install 是别名
+```
+
+在不同 Node 主版本下由 Nub 安装的依赖树会在运行前重新安装，因为原生插件是按 Node 主版本构建的。`off` 策略也会禁用此行为。
+
+```
+nub: dependencies were installed for Node 22, this run uses Node 26.
+Reinstalling — native addons are built per Node major.
+```
+
+<Callout>
+在 pnpm.io 上阅读 pnpm 的 `verifyDepsBeforeRun` 设置的[完整文档](https://pnpm.io/settings/build#verifydepsbeforerun)。
+</Callout>
+
+## 未声明的依赖
+
+Nub 会警告幻影依赖：源码导入了但未声明的包，它之所以能解析，只是因为某个传递依赖被提升到了 `node_modules`。它在扁平的 npm 或 Yarn 安装下可用，但在隔离安装下会失效。
+
+```
+nub: src/index.ts imports `ansi-styles`, which isn't in package.json.
+Run `nub add ansi-styles` (WARN_PHANTOM_DEP).
+```
+
+该警告从不改变退出码。可在 `.npmrc` 中通过 `phantom-check` 关闭它，或为单个 shell 设置 `NUB_PHANTOM_CHECK=off`：
+
+```ini title=".npmrc"
+phantom-check = off
+```
+
+## `--node`
+
+在 `nub run` 期间，`node` 解析为 Nub，因此生成 `node` 的子进程也会获得 Nub 的增强。这涵盖 `#!/usr/bin/env node` shebang 和 `child_process.spawn("node", …)`。`--node` 标志为单次调用关闭增强；完整约定参见[运行时概览](/docs/runtime#--node)。
+
+```bash
+nub run --node test
+```
+
+脚本查找、工作区选择、`npm_*` 变量、`PATH` 上的 `node_modules/.bin` 以及生命周期钩子仍然生效。当脚本期望纯 Node，或二分排查 bug 时需要排除 Nub 时，可使用它。
+
+## 相关
+
+- [Bin 运行器](/docs/nubx) — `nubx`，本地 CLI 或获取的 CLI，按此顺序解析；`nub exec` 和 `nub dlx` 分别处理其中的一半。
+- [运行文件](/docs/runtime) — `nub <file>` 执行 TypeScript 和 JavaScript。
+- [监听模式](/docs/watch) — 文件变更时重启。
+- [FAQ](/docs/faq) — 关于 monorepo、包管理器和 `--node` 的简要回答。

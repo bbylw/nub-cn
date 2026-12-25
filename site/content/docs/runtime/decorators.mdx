@@ -1,16 +1,14 @@
 ---
 title: 装饰器
-description: Nub 如何在原生 Node 上运行旧版 TypeScript 装饰器及其发射的设计类型元数据——NestJS、TypeORM 和 Angular 依赖注入生态系统所编写的形式。
+description: Nub 如何在原生 Node 上运行旧版 TypeScript 装饰器及其设计类型元数据，这是 NestJS、TypeORM 和 Angular 所采用的形式。
 ---
 
-在 `tsconfig.json` 中设置 `experimentalDecorators: true`，装饰类无需构建步骤即可运行。这是 DI / ORM 生态系统（NestJS、TypeORM、Angular）所编写的旧版装饰器形式。
+在 `nub.jsonc` 中将装饰器模式设为 `legacy`，带装饰器的类即可无需构建步骤运行。这是依赖注入和 ORM 生态系统（NestJS、TypeORM、Angular）所采用的形式。
 
-```json
+```jsonc title="nub.jsonc"
 {
-  "compilerOptions": {
-    "experimentalDecorators": true,
-    "emitDecoratorMetadata": true
-  }
+  "decorators": "legacy",
+  "emitDecoratorMetadata": true  // 可选：设计类型元数据
 }
 ```
 
@@ -25,10 +23,16 @@ class Account {
 }
 ```
 
-## `emitDecoratorMetadata`
+Nub 还会从所选或最近的 `tsconfig.json` 读取 `compilerOptions.experimentalDecorators` 和 `compilerOptions.emitDecoratorMetadata`。在 `nub.jsonc` 中设置的字段优先。
 
-当同时设置 `emitDecoratorMetadata` 时，Nub 发射 DI 容器读取用于构造函数参数类型推断的 `Reflect.metadata(...)` 调用。发射的代码引用 `Reflect.metadata`，所以你需要自行安装和导入 `reflect-metadata`，与纯 TypeScript 上完全一样——Nub 不会自动注入它。
+<Callout>
+阅读 typescriptlang.org 上关于装饰器的[完整文档](https://www.typescriptlang.org/docs/handbook/decorators.html)。
+</Callout>
+
+## 设计类型元数据
+
+开启 `emitDecoratorMetadata` 后，Nub 会发射 DI 容器读取以推断构造函数参数类型的 `Reflect.metadata(...)` 调用。与纯 TypeScript 一样，你需要自行安装并导入 `reflect-metadata`。
 
 ## Stage 3 装饰器
 
-Stage 3 装饰器（TypeScript 5 在两个标志都未设置时的默认值）不受支持：该转换是 [oxc 的上游缺口](https://github.com/oxc-project/oxc/issues/9170)，所以 Nub 拒绝 Stage 3 形态的装饰器语法，并给出指向 `experimentalDecorators: true` 的诊断信息。
+Stage 3 装饰器（TypeScript 5 的默认值）不受支持。该转换是 [oxc 中尚未填补的缺口](https://github.com/oxc-project/oxc/issues/9170)，因此 Nub 会拒绝 Stage 3 装饰器语法，并给出指向 `decorators: "legacy"` 的诊断信息。

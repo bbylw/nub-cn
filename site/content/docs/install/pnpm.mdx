@@ -1,9 +1,9 @@
 ---
 title: pnpm
-description: Nub 最紧密地镜像 pnpm——原生版本 9 锁文件读写、完整的依赖动词接口、工作区选择器、隔离依赖树和 pnpm 拥有的配置，都以 pnpm 是现任者为前提。
+description: 当 pnpm 拥有项目时，Nub 读取和写入其版本 9 锁文件，并遵守 pnpm 的工作区文件、package.json 设置和 pnpmfile 钩子。
 ---
 
-Nub 最紧密地镜像 pnpm：CLI 接口、隔离的 `node_modules` 布局和锁文件。当 pnpm 是现任者——`packageManager: "pnpm@…"` 字段或现有的 `pnpm-lock.yaml`——Nub 以其原生格式读取和写入 pnpm 自身的 `pnpm-lock.yaml`，并遵守 pnpm 的配置。以下所有内容以此为前提。
+Nub 最紧密地镜像 pnpm：CLI、隔离的 `node_modules` 布局和锁文件。当 pnpm 是现任者——`packageManager: "pnpm@…"` 字段或现有的 `pnpm-lock.yaml`——Nub 读取和写入 `pnpm-lock.yaml` 并遵守 pnpm 的配置。
 
 ## 命令
 
@@ -24,7 +24,7 @@ Nub 最紧密地镜像 pnpm：CLI 接口、隔离的 `node_modules` 布局和锁
     { feature: <><code>publish</code> / <code>pack</code> / <code>version</code></>, status: 'yes' },
     { feature: <><code>store</code> / <code>config</code></>, status: 'yes' },
     { feature: <><code>recursive</code> 元动词</>, status: 'yes' },
-    { feature: <><code>deploy</code></>, status: 'no', note: '未接入；pnpm deploy 暂时仍是路径。' },
+    { feature: <><code>deploy</code></>, status: 'no', note: '未接入；目前仍使用 pnpm deploy。' },
   ]}
 />
 
@@ -41,13 +41,15 @@ Nub 最紧密地镜像 pnpm：CLI 接口、隔离的 `node_modules` 布局和锁
     { feature: <><code>pnpm.overrides</code></>, status: 'yes' },
     { feature: <><code>pnpm.packageExtensions</code></>, status: 'yes' },
     { feature: <><code>pnpm.patchedDependencies</code></>, status: 'yes' },
+    { feature: <><code>pnpm.supportedArchitectures</code></>, status: 'yes', note: '也可每次调用时用 --os / --cpu / --libc 设置。' },
     { feature: <><code>resolutions</code></>, status: 'yes' },
     { feature: <><code>onlyBuiltDependencies</code> / <code>neverBuiltDependencies</code></>, status: 'yes' },
     { feature: <><code>packageManager</code> / <code>engines</code></>, status: 'yes' },
     // ── 工作区 ────────────────────────────────────────────────────
-    { feature: <><code>workspaces</code> / <code>pnpm-workspace.yaml</code></>, status: 'yes' },
+    { feature: <><code>workspaces</code> / <code>pnpm-workspace.yaml</code></>, status: 'yes', note: '工作区和解析设置；不读取布局键。' },
     { feature: <><code>catalog:</code> / <code>catalogs:</code></>, status: 'yes' },
     { feature: <><code>workspace:</code> 协议</>, status: 'yes' },
+    { feature: <><code>namedRegistries</code></>, status: 'yes', note: '别名到注册表的映射；内置指向 GitHub Packages 的 gh: 别名。' },
     { feature: <>工作区选择器</>, status: 'partial', note: '无 git-since ([ref]) 选择器。' },
     // ── 配置文件 ──────────────────────────────────────────────────
     { feature: <code>.npmrc</code>, status: 'yes' },
@@ -58,13 +60,13 @@ Nub 最紧密地镜像 pnpm：CLI 接口、隔离的 `node_modules` 布局和锁
     // ── 锁文件 ─────────────────────────────────────────────────────
     { feature: <><code>pnpm-lock.yaml</code> v9</>, status: 'yes', note: 'v6/v5.4 被拒绝——在 pnpm 9+ 下重新锁定。' },
     // ── 链接 / 提升 ────────────────────────────────────────────────────
-    { feature: <code>nodeLinker</code>, status: 'partial', note: '无 PnP。' },
+    { feature: <code>nodeLinker</code>, status: 'partial', note: '在每个 pnpm 大版本下都在 nub.jsonc 或 .npmrc 中设置。无 PnP。' },
   ]}
 />
 
-## 锁文件
+## `pnpm-lock.yaml`
 
-Nub 读取和写入 pnpm 锁文件 **v9**（`lockfileVersion: '9.0'`）——pnpm 9+ 发出的版本。Nub 写入的锁文件在 pnpm 下干净安装：
+Nub 读取和写入锁文件 v9（`lockfileVersion: '9.0'`），即 pnpm 9 及更高版本发出的格式。Nub 写入的锁文件在 pnpm 下可干净安装：
 
 ```console
 $ nub install
@@ -78,9 +80,11 @@ $ pnpm install --frozen-lockfile
 Lockfile is up to date, resolution step is skipped
 ```
 
-双向往返都成立，对单个包和带 `catalog:` 和 `workspace:` 条目的工作区（针对 pnpm 10.15.1 验证）。
+双向往返都成立，包括带 `catalog:` 和 `workspace:` 条目的工作区。
 
-旧格式——v6（pnpm 8）和 v5.4（pnpm 7）——将根依赖放在顶层 `dependencies:` 映射下，而非 v9 的 `importers:`。Nub 预先拒绝它们，保持你的 `node_modules` 和锁文件不变：
+固定使用 pnpm 11 或更高版本（`devEngines.packageManager`，或指名 pnpm 12+ 的 `packageManager` 字段）的项目会在 `pnpm-lock.yaml` 中得到第二节：一个前置的 YAML 文档，其 `packageManagerDependencies` 记录被固定 pnpm 的包和完整性哈希。没有它，pnpm 的 `--frozen-lockfile` 会失败。Nub 按 pnpm 的方式写入该文档，并在重写锁文件时保持现有文档不变。
+
+Nub 预先拒绝较旧的 v6（pnpm 8）和 v5.4（pnpm 7）格式，并保持 `node_modules` 和锁文件不变：
 
 ```console
 # 捕获：nub 0.0.44 在 lockfileVersion: '6.0' 锁文件上
@@ -91,39 +95,64 @@ Error: ERR_NUB_LOCKFILE_UNSUPPORTED_FORMAT
   help: Re-lock under pnpm 9+ (`pnpm install`), then `nub install`.
 ```
 
-拒绝命名检测到的版本（v5.4 读取 `(pnpm 7)`）。通过在 pnpm 9+ 下运行一次 `pnpm install` 来升级锁文件到 v9，然后 `nub install` 迁移。
+在 pnpm 9 或更高版本下运行一次 `pnpm install` 升级锁文件，然后运行 `nub install`。
 
-## 配置
+## `pnpm-workspace.yaml`
 
-当 pnpm 是现任者时，Nub 遵守 pnpm 的配置接口：
+Nub 读取 `packages:` glob、`catalog:` 和 `catalogs:` 映射、`namedRegistries`，以及 pnpm 11 的解析设置。布局键[不被读取](#安装行为)。
 
-- `pnpm-workspace.yaml` — `packages:` glob 和 `catalog:` / `catalogs:` 映射。
-- `pnpm.overrides` — 解析期间应用的版本固定，写入锁文件的 `overrides:` 块。
-- `pnpm.packageExtensions` — 合并到解析包上的额外依赖/peer 元数据，哈希到锁文件的 `packageExtensionsChecksum`。
-- `pnpm.patchedDependencies` — 链接期间应用到依赖内容的补丁文件，接入 `nub patch` / `patch-commit` / `patch-remove`。
-- `pnpm.onlyBuiltDependencies` / `pnpm.neverBuiltDependencies` / `pnpm.allowBuilds` — 供给 Nub 的生命周期脚本策略。
-- `.pnpmfile.cjs` / `.pnpmfile.mjs` — `readPackage`、`preResolution` 和 `afterAllResolved` 钩子运行。`readPackage` 的依赖图编辑应用；`afterAllResolved` 的包图编辑应用。不支持新的导入器/包、身份重写、`updateConfig` 钩子和配置依赖 pnpmfile。
-
-```yaml
-# pnpm-workspace.yaml
+```yaml title="pnpm-workspace.yaml"
 packages:
   - 'packages/*'
 catalog:
   lodash.merge: 4.6.2
+namedRegistries:
+  work: https://npm.example.com/
 ```
 
-```json
-// package.json
+`namedRegistries` 别名将该前缀的依赖规范路由到其注册表。该映射也可以位于 pnpm 的全局 `config.yaml` 中，内置的 `gh:` 别名指向 GitHub Packages。认证来自 `.npmrc` 中匹配的 `//host/:_authToken=` 条目。
+
+```json title="package.json"
+{
+  "dependencies": { "@work/constants": "work:1.x.x" }
+}
+```
+
+<Callout>
+在 pnpm.io 上阅读[完整文档](https://pnpm.io/settings)。
+</Callout>
+
+## `package.json`
+
+Nub 从 `pnpm` 对象读取 pnpm 的设置：
+
+- `pnpm.overrides` — 版本固定，写入锁文件
+- `pnpm.packageExtensions` — 依赖元数据修复
+- `pnpm.patchedDependencies` — 补丁文件，由 `nub patch` 管理
+- `pnpm.onlyBuiltDependencies`、`pnpm.allowBuilds`、`pnpm.neverBuiltDependencies` — [构建脚本策略](#安装行为)
+- `pnpm.supportedArchitectures` — 安装哪些平台的可选依赖
+
+```json title="package.json"
 {
   "pnpm": { "overrides": { "is-number": "7.0.0" } }
 }
 ```
 
-`overrides`、`packageExtensions` 和 `patchedDependencies` 从 pnpm 接受的任一处读取——`package.json` 中的 `pnpm.*` 命名空间或 `pnpm-workspace.yaml` 中的匹配键。pnpm 解析器优先 `pnpm.overrides`；顶层 `resolutions` 仍被遵守（pnpm 为 Yarn 兼容性支持它），但顶层 `overrides` 是 npm/Bun 的字段，在 pnpm 下被忽略。
+`overrides`、`packageExtensions` 和 `patchedDependencies` 设置也可以像 pnpm 允许的那样位于 `pnpm-workspace.yaml` 中。顶层 `resolutions` 同样生效，与 pnpm 一致。顶层 `overrides` 是 npm 和 Bun 的字段，所以 Nub 在此忽略它并发出警告。
 
-这些字段被遵守是因为项目是 **pnpm 拥有的**——`packageManager: "pnpm@…"` 声明或现有的 `pnpm-lock.yaml`。将 Nub 采用到现有 pnpm 仓库保持它 pnpm 拥有，所以三者不变地应用。只有将项目切换到 Nub 自身身份（`nub pm use nub`）才将它们迁移到中性 `overrides` / `patchedDependencies` `package.json` 字段。
+运行 `nub pm use nub` 会将项目迁移到 Nub，并将这些固定迁移到顶层 `overrides` 和 `patchedDependencies` 字段。
 
-在非 pnpm 现任者——npm、Yarn、Bun 或 Nub 身份项目——下，这些都不被读取。对于 npm、Yarn 和 Bun 现任者，游离的 `.pnpmfile.cjs` 被忽略并警告而非静默应用：
+## `.pnpmfile.cjs`
+
+Nub 运行来自 `.pnpmfile.cjs` 或 `.pnpmfile.mjs` 的 `readPackage`、`preResolution` 和 `afterAllResolved` 钩子：
+
+- 来自 `readPackage` 的依赖映射编辑会应用。
+- 来自 `afterAllResolved` 的包映射编辑会应用。
+- `preResolution` 钩子是只读的。它接收 pnpm 的锁文件对象，但 Nub 在进程外运行它，因此对该对象的编辑会被报告并丢弃。
+
+不支持添加导入器或包、身份重写、`updateConfig` 钩子以及配置依赖 pnpmfile。
+
+在 npm、Yarn 或 Bun 现任者下，游离的 pnpmfile 会被忽略并发出警告。显式的 `--pnpmfile <path>` 始终会加载。
 
 ```console
 $ nub install
@@ -132,29 +161,25 @@ nub: `.pnpmfile.cjs` ignored — this project uses npm, which doesn't
      `--pnpmfile`, or switch to pnpm (`nub pm use pnpm`).
 ```
 
-在 Nub 身份下，pnpm 命名的文件不在支持的配置接口内，默认 `.pnpmfile.cjs` / `.pnpmfile.mjs` 文件被静默忽略。显式 `--pnpmfile <path>` 始终加载。
-
 ## 安装行为
 
-默认 `node_modules` 布局是**隔离的**——pnpm 的符号链接到虚拟存储方案。`--node-linker hoisted` 标志给出扁平的 npm 风格布局。
+默认 `node_modules` 布局是隔离的，即 pnpm 的符号链接到虚拟存储方案。`--node-linker hoisted` 标志给出扁平的 npm 风格布局。
 
-没有 `pnp` linker。来自 `.npmrc` 或 `--node-linker pnp` 标志的 `node-linker=pnp` 请求被拒绝而非静默降级：
+Nub 不从 `pnpm-workspace.yaml` 或 pnpm 的全局 `config.yaml` 读取 `nodeLinker` 或提升键。在每个 pnpm 大版本下，都通过 [`nub.jsonc` 中的 `install.linker` 和 `install.publicHoist`](/docs/config#install)、它们的 `.npmrc` 拼写或命令行标志来设置布局。
 
-```console
-$ nub install
-  × node-linker=pnp is not supported by nub; use `isolated` (default) or   # ❌
-  │ `hoisted`
-```
+<Callout>
+在 pnpm.io 上阅读[完整文档](https://pnpm.io/settings/node-modules#nodelinker)。
+</Callout>
 
-依赖的生命周期脚本默认跳过，与 pnpm 10 完全一致。包仅在通过 `pnpm.onlyBuiltDependencies`（或 `pnpm.allowBuilds`）白名单或 Nub 的门控默认信任下限为其担保时（参见[默认信任下限](/docs/install#default-trust-floor)）运行安装脚本；`nub approve-builds` 交互式添加条目。`pnpm.neverBuiltDependencies` 是优先于任何允许和下限的黑名单。
+依赖构建脚本默认被跳过，跳过它们的安装会以 [`ERR_NUB_IGNORED_BUILDS`](/docs/install#未批准的构建脚本) 失败，与 pnpm 11 及更高版本（`strictDepBuilds`）一致。包被列入 `pnpm.onlyBuiltDependencies` 或 `pnpm.allowBuilds`，或者[默认信任下限](/docs/install#默认信任下限)允许它时，才会构建。运行 `nub approve-builds` 会在同一次调用中添加条目并构建该包。`pnpm.neverBuiltDependencies` 中的包无论被什么允许都不会构建。
 
-## 不支持
+## 差距
 
-少数 pnpm 接口产生诚实的 unsupported-command 错误而非静默回退：
+- **无 `deploy` 或 `sbom`。** 两个命令都会以不支持命令错误失败。
+- **无 `pnp` 链接器。** `.npmrc`、`nub.jsonc` 或 `--node-linker` 中的 `pnp` 值会被拒绝：
 
-```text
-sbom        # CycloneDX/SPDX 物料清单 — 未接入
-deploy      # 未接入；操作保持手动
-```
-
-`node-linker=pnp` 安装模式也被拒绝；参见上方表格。
+  ```console
+  $ nub install                                                    # ❌
+    × node-linker=pnp is not supported by nub; use `isolated` (default) or
+    │ `hoisted`
+  ```

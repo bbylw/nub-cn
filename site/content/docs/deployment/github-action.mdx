@@ -1,0 +1,307 @@
+---
+title: GitHub Action
+description: 官方 setup-node action 的直接替代品。在工作流中交换一行，Nub 就会自行安装、提供项目固定的 Node，并将其置于 PATH 最前。
+---
+
+[`actions/setup-node`](https://github.com/actions/setup-node) 的直接替代品——交换一行：
+
+```diff
+steps:
+  - uses: actions/checkout@v4
+-   - uses: actions/setup-node@v4
++   - uses: nubjs/setup-nub@v0
+  - run: nub install
+  - run: nub run test
+```
+
+后续步骤运行项目固定的 Node，与 setup-node 的约定相同。裸 `node`、`npm` 和 `npx` 都会解析到它，因为该 action 把该 Node 的 bin 目录放到了 runner 的 `PATH` 上。
+
+<Callout>
+在 github.com 上阅读[完整文档](https://github.com/actions/setup-node#readme)。该 action 接受相同的输入。
+</Callout>
+
+## Node 版本
+
+该 action 按以下顺序读取项目的固定版本：
+
+1. `package.json#/devEngines/runtime`
+2. `.node-version`
+3. `.nvmrc`
+4. `.tool-versions`（`nodejs` 或 `node` 行）
+5. `package.json#/engines/node`
+
+它会在设置步骤期间提供该 Node，早于你的任何步骤运行。没有固定版本时，设置步骤不提供任何内容，Nub 会在首次运行时提供 Node。固定版本存放在仓库中，因此 `actions/checkout` 必须在该 action 之前运行。
+
+## 与 setup-node 并用
+
+在保留 `actions/setup-node` 的工作流中，该 action 也可以在其后运行。只有安装行会变化：
+
+```diff
+  - uses: actions/setup-node@v4
+    with:
+      node-version: 22
+      cache: npm
++ - uses: nubjs/setup-nub@v0
++   with:
++     provision-node: false
+- - run: npm ci
++ - run: nub install --frozen-lockfile
+  - run: npm test
+```
+
+Nub 原样读取现有的 `package-lock.json`，`npm test` 照旧运行真正的 npm。设置 `provision-node: false` 后，setup-node 放到 `PATH` 上的 Node 保持不动。`cache: npm` 行可以保留；Nub 不读取 npm 的缓存，而该 action 默认缓存 Nub 的存储。
+
+## 配套 action
+
+Nub 仓库提供三个更精简的 action，用于保留 setup-node 的工作流。
+
+### `nubjs/nub/setup-node`
+
+[该 action](https://github.com/nubjs/nub/tree/main/setup-node) 接受 `actions/setup-node` 的输入和输出，并在其旁边安装 `nub`：
+
+```yaml
+- uses: actions/checkout@v4
+- uses: nubjs/nub/setup-node@v0
+- run: npm ci
+- run: npm test
+```
+
+有两个默认值与 `nubjs/setup-nub` 不同：
+
+- **Node。** 未提供 `node-version` 输入时，若项目固定版本允许，或项目没有固定版本，则保留 runner 自带的 Node。若固定版本排除了 runner 的 Node，则会下载该版本并置于 `PATH` 最前，同时在任务日志中给出提示。
+- **包管理器垫片。** 默认开启，因此后续步骤中的 `npm`、`pnpm` 和 `yarn` 会运行项目在 `packageManager` 或 `devEngines` 中固定的版本，并按需提供。
+
+设置 `provision-node: false` 或 `shim: false` 可分别关闭二者。输入项列在[其 README](https://github.com/nubjs/nub/tree/main/setup-node#inputs) 中。
+
+### `nubjs/nub/install`
+
+[该 action](https://github.com/nubjs/nub/tree/main/install) 替换运行 `npm ci`、`pnpm install --frozen-lockfile`、`yarn install --immutable` 或 `bun install --frozen-lockfile` 的那一行，不改动其他任何内容：
+
+```diff
+  - uses: actions/setup-node@v4
+    with:
+      node-version: 22
+      cache: npm
+- - run: npm ci
++ - uses: nubjs/nub/install@v0
+  - run: npm test
+```
+
+Nub 原样读取锁文件，以其自身的目录布局和[构建脚本策略](/docs/install#生命周期脚本) 安装依赖，并按锁文件为键在多次运行之间缓存其存储。`PATH` 上的 Node 和包管理器保持不变。
+
+```yaml
+- uses: nubjs/nub/install@v0
+  with:
+    working-directory: apps/web  # 安装子目录
+    frozen-lockfile: false       # 允许安装更新锁文件
+    shim: true                   # 为后续步骤提供包管理器垫片
+```
+
+输入项列在[其 README](https://github.com/nubjs/nub/tree/main/install#inputs) 中。
+
+### `nubjs/nub/npm-ci`
+
+[该 action](https://github.com/nubjs/nub/tree/main/npm-ci) 面向带有 `package-lock.json` 的项目，遵循 `npm ci` 自身的约定执行 `npm ci` 步骤：
+
+```diff
+  - uses: actions/setup-node@v4
+    with:
+      node-version: 22
+      cache: npm
+- - run: npm ci
++ - uses: nubjs/nub/npm-ci@v0
++   with:
++     lockfile: package-lock.json
+  - run: npm test
+```
+
+- 每个包都按锁文件记录的版本和 `resolved` URL 安装，并用其 `integrity` 哈希校验。不会针对 registry 解析任何内容。
+- 该 action 会先移除 `node_modules`，并按 npm 的布局提升目录树。
+- 所有生命周期脚本都像在 npm 下一样、在任务的 `node` 下运行。不会参考 `.nvmrc` 或 `engines` 固定版本，也不会下载 Node。
+- 锁文件与 `package.json` 不一致时，安装会失败。
+- 该 action 会在安装前后对锁文件计算哈希，只要有一个字节变化就会失败。该哈希即其 `lockfile-sha256` 输出。
+- `args` 输入接受 `npm ci` 自身的标志，例如 `--omit=dev` 或 `--ignore-scripts`。引擎不支持的标志会使该 action 失败，而不会转而运行 npm。
+
+输入项列在[其 README](https://github.com/nubjs/nub/tree/main/npm-ci#inputs) 中。
+
+## 输入
+
+| 输入 | 默认值 | 描述 |
+| --- | --- | --- |
+| `nub-version` | 项目固定版本，否则 `latest` | 整个任务使用的 Nub 版本：npm 理解的任何版本、范围或标签。 |
+| `node-version` | | 提供此 Node 并在其上运行整个任务，而不是使用项目的固定版本。 |
+| `node-version-file` | | 从文件读取整个任务使用的 Node 版本，而不是使用项目的固定版本。 |
+| `cache` | auto | 缓存 Nub 的存储和已提供的 Node 工具链。在存在锁文件或 `packageManager`/`devEngines` 时自动启用；显式值优先。 |
+| `package-manager-cache` | `true` | 设为 false 以关闭上方的自动缓存。 |
+| `cache-dependency-path` | | 其哈希作为缓存键的锁文件路径。 |
+| `cache-key-prefix` | | 注入缓存键的前缀，用于独立限定或清除缓存。 |
+| `working-directory` | checkout 根 | 从中解析固定版本和锁文件的目录，用于 monorepo 子目录。 |
+| `registry-url` | | 设置用于认证的 registry；通过 `NPM_CONFIG_USERCONFIG` 写入临时用户级 `.npmrc`。 |
+| `scope` | | 作用域 registry 的 scope；GitHub Packages 回退到仓库所有者。 |
+| `always-auth` | `false` | 将 `always-auth=true` 写入 `.npmrc`，以便每次 registry 请求都进行认证。 |
+| `shim` | `false` | 运行 `nub pm shim` 并将垫片置于 PATH 最前，使后续步骤中的 `npm`、`pnpm` 和 `yarn` 运行项目固定的包管理器。 |
+| `provision-node` | `true` | 设为 false 则不动 Node：不提供任何内容、不置于 PATH 前，且 `node-version` 输出为空。 |
+
+### `nub-version`
+
+默认情况下，该 action 安装项目[在 `packageManager` 中固定的](/docs/pm#固定-nub-自身)版本；没有精确固定时安装最新版本。在此设置的版本会替换整个任务的固定版本：
+
+```yaml
+- uses: nubjs/setup-nub@v0
+  with:
+    nub-version: {{NUB_VERSION}}
+```
+
+### `node-version`
+
+该 action 会提供此版本，后续步骤无论调用 `node` 还是 `nub` 都会运行它。它会替换整个任务的项目固定版本：
+
+```yaml
+- uses: nubjs/setup-nub@v0
+  with:
+    node-version: {{NODE_VERSION}}
+```
+
+该版本以 `NODE_EXECUTABLE` 的形式传给 Nub，而 Turborepo 默认会从任务中剥离该变量。请在 `turbo.json` 中透传它，否则 Nub 下的任务会使用项目的固定版本：
+
+```json title="turbo.json"
+{
+  "globalEnv": ["NODE_EXECUTABLE"]
+}
+```
+
+### `node-version-file`
+
+接受 `.node-version`、`.nvmrc`、`.tool-versions` 和 `package.json`，对后者依次读取 `devEngines.runtime` 和 `engines.node`：
+
+```yaml
+- uses: nubjs/setup-nub@v0
+  with:
+    node-version-file: .node-version
+```
+
+### `cache`
+
+当项目有锁文件，或 `package.json` 声明了 `packageManager` 或 `devEngines` 时，缓存开启，与 setup-node 一致。缓存键来自 Node 固定版本和项目的每个锁文件：
+
+- `nub.lock`
+- `pnpm-lock.yaml`
+- `npm-shrinkwrap.json`
+- `package-lock.json`
+- `bun.lock`
+- `bun.lockb`
+- `yarn.lock`
+
+```yaml
+- uses: nubjs/setup-nub@v0
+  with:
+    cache: true   # 强制开启；false 强制关闭
+```
+
+### `cache-dependency-path`
+
+用路径、glob 或换行分隔的列表覆盖自动检测到的锁文件。锁文件变化时，`restore-keys` 阶梯可带来部分热命中。
+
+```yaml
+- uses: nubjs/setup-nub@v0
+  with:
+    cache-dependency-path: |
+      app/pnpm-lock.yaml
+      packages/*/pnpm-lock.yaml
+```
+
+### `cache-key-prefix`
+
+该前缀会以 `nub-<os>-<arch>-<prefix>-<hash>` 的形式出现在缓存键中：
+
+```yaml
+- uses: nubjs/setup-nub@v0
+  with:
+    cache-key-prefix: v2
+```
+
+### `working-directory`
+
+用于 `package.json` 和 `.node-version` 位于 checkout 根目录之下的 monorepo：
+
+```yaml
+- uses: nubjs/setup-nub@v0
+  with:
+    working-directory: apps/web
+```
+
+### `registry-url`
+
+该 action 通过 `NPM_CONFIG_USERCONFIG` 写入临时用户级 `.npmrc`，并从 `NODE_AUTH_TOKEN` 读取认证令牌：
+
+```yaml
+- uses: nubjs/setup-nub@v0
+  with:
+    registry-url: https://registry.npmjs.org
+- run: nub install
+  env:
+    NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+```
+
+对于 GitHub Packages，scope 默认为仓库所有者：
+
+```yaml
+- uses: nubjs/setup-nub@v0
+  with:
+    registry-url: https://npm.pkg.github.com
+- run: nub install
+  env:
+    NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+<Callout>
+在 docs.github.com 上阅读[完整文档](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry)。
+</Callout>
+
+### `provision-node`
+
+用于 `actions/setup-node` 已将所需 Node 放到 `PATH` 上的任务。Nub 运行时仍会解析项目的固定版本。
+
+```yaml
+- uses: actions/setup-node@v4
+  with:
+    node-version: {{NODE_VERSION}}
+- uses: nubjs/setup-nub@v0
+  with:
+    provision-node: false
+```
+
+### `shim`
+
+在通过 `packageManager` 或 `devEngines.packageManager` 固定包管理器的项目中，后续步骤中的 `npm`、`pnpm` 和 `yarn` 会运行该固定版本，并按需提供。在未固定的项目中，它们会回退到 runner 自带的工具。垫片不会把这些命令路由到 Nub 的安装器；如需如此请使用 `nub install`。
+
+```yaml
+- uses: nubjs/setup-nub@v0
+  with:
+    shim: true
+- run: pnpm install --frozen-lockfile   # 即 packageManager 固定的版本
+```
+
+## 输出
+
+| 输出 | 描述 |
+| --- | --- |
+| `nub-version` | 已安装的 Nub 版本。 |
+| `node-version` | 设置期间提供的 Node 版本；未提供任何内容时为空。 |
+| `cache-hit` | 是否恢复了精确的存储缓存匹配；未命中时为空，与 `actions/cache` 一致。 |
+| `caching-enabled` | 此运行是否启用缓存，与是否命中缓存无关。 |
+
+## 与 setup-node 的差异
+
+- `cache` 输入是布尔值。包管理器名称（`npm`、`pnpm`、`yarn`、`bun`）也会被接受并视为开启，因为 Nub 为所有包管理器保留同一个存储。
+- `check-latest`、`architecture`、`mirror`、`mirror-token` 和 `token` 输入会被接受并忽略。
+- `version` 输入是 `nub-version` 的已弃用别名，并会发出警告。
+
+## 工作原理
+
+该 action 从适用于 runner 平台的发布归档中安装 `nub` CLI 到 runner 工具缓存，并用发布的 sha256 sidecar 校验。如果归档安装失败，会回退到 `npm install -g @nubjs/nub`。
+
+## 相关
+
+- [Node 管理器](/docs/node) — Nub 如何提供并固定 Node 版本。
+- [包管理器](/docs/install) — `nub install` 读取的内容，包括该 action 写入的 `.npmrc`。
